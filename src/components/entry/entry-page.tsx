@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { ArrowLeftRight, Keyboard, Pencil, Plus, Printer, Trash2, Upload } from "@/components/icons";
 import { LotteryFilter } from "@/components/dealers/lottery-filter";
 import { TopBar } from "@/components/layout/top-bar";
@@ -21,6 +22,28 @@ type EntryType = "2" | "3" | "run";
 type EntryRow = { id: string; number: string; type: EntryType; top: number; tod: number; bottom: number };
 type SheetMap = Record<string, EntryRow[]>;
 const EMPTY_ROWS: EntryRow[] = [];
+
+async function prepareOcrImage(file: File) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1.5, 2400 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext("2d");
+  if (!context) return file;
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const brightness = pixels.data[i] * 0.299 + pixels.data[i + 1] * 0.587 + pixels.data[i + 2] * 0.114;
+    const value = brightness < 185 ? 0 : 255;
+    pixels.data[i] = value;
+    pixels.data[i + 1] = value;
+    pixels.data[i + 2] = value;
+  }
+  context.putImageData(pixels, 0, 0);
+  return new Promise<Blob | File>((resolve) => canvas.toBlob((blob) => resolve(blob ?? file), "image/png", 1));
+}
 
 const STORAGE_KEY = "lottodesk.entry-sheets.v1";
 const initialSheets: SheetMap = {};
@@ -196,6 +219,8 @@ export function EntryPage() {
   const [collectorChoice, setCollectorChoice] = useState("");
   const [sheet, setSheet] = useState(1);
   const [autoText, setAutoText] = useState("");
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [ocrBusy, setOcrBusy] = useState(false);
   const [entryType, setEntryType] = useState<EntryType>("3");
   const [number, setNumber] = useState("");
   const [top, setTop] = useState("");
@@ -211,6 +236,7 @@ export function EntryPage() {
   const [sheets, setSheets] = useState<SheetMap>(initialSheets);
   const [, setAutoSaving] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const imageRef = useRef<HTMLInputElement>(null);
   const numberRef = useRef<HTMLInputElement>(null);
   const topRef = useRef<HTMLInputElement>(null);
   const todRef = useRef<HTMLInputElement>(null);
@@ -282,6 +308,12 @@ export function EntryPage() {
     });
   }, [collectorBills, key, sheet]);
 
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    };
+  }, [imagePreviewUrl]);
+
   const limitedNumbers = period?.limitedNumbers ?? [];
   const limitedSet = new Set(limitedNumbers);
   const closedSet = new Set(period?.closedNumbers ?? []);
@@ -346,6 +378,58 @@ export function EntryPage() {
     setNotice(notes.join(" · "));
   }
 
+  async function readImage(file: File | undefined) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setNotice("กรุณาเลือกไฟล์รูปภาพเท่านั้น");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setNotice("รูปภาพต้องมีขนาดไม่เกิน 10 MB");
+      return;
+    }
+
+    setImagePreviewUrl(URL.createObjectURL(file));
+    setOcrBusy(true);
+    setNotice("กำลังอ่านตัวเลขจากรูปภาพ… อาจใช้เวลาสักครู่ในครั้งแรก");
+    try {
+      setNotice("กำลังเตรียมรูปและโหลด OCR ฟรี…");
+      const preparedImage = await prepareOcrImage(file);
+      const { createWorker } = await import("tesseract.js");
+      const worker = await createWorker(["tha", "eng"], 1, {
+        workerPath: "/ocr/worker.min.js",
+        corePath: "/ocr",
+        workerBlobURL: false,
+        logger: (message) => {
+          if (message.status === "loading language traineddata") setNotice(`กำลังโหลดชุดภาษา OCR ${Math.round(message.progress * 100)}%`);
+        },
+      });
+      try {
+        await worker.setParameters({
+          preserve_interword_spaces: "1",
+          tessedit_pageseg_mode: "6" as import("tesseract.js").PSM,
+          user_defined_dpi: "300",
+        });
+        const { data } = await worker.recognize(preparedImage);
+        const text = data.text.trim();
+        if (!text) {
+          setNotice("ยังอ่านตัวเลขจากรูปไม่ได้ ลองถ่ายใหม่ให้ภาพชัดและตรงขึ้น");
+          return;
+        }
+        setAutoText(text);
+        setNotice("อ่านรูปแล้ว กรุณาตรวจข้อความด้านล่าง แล้วกดแปลงลงตาราง");
+      } finally {
+        await worker.terminate();
+      }
+    } catch (error) {
+      console.error("OCR failed", error);
+      setNotice("อ่านรูปไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง");
+    } finally {
+      setOcrBusy(false);
+      if (imageRef.current) imageRef.current.value = "";
+    }
+  }
+
   function clearEntry(clearAmounts = false) {
     setNumber("");
     setEntryType("3");
@@ -359,15 +443,18 @@ export function EntryPage() {
     if (!open) { setNotice("งวดนี้ปิดรับแล้ว กรุณาเลือกงวดที่เปิดรับ"); return; }
     const digits = entryType === "run" ? 1 : Number(entryType);
     if (!new RegExp(`^\\d{${digits}}$`).test(number)) { setNotice(`กรุณากรอกเลข ${digits} หลัก`); numberRef.current?.focus(); return; }
+    const topAmount = Number(top || 0);
     const todAmount = entryType === "3" ? Number(tod || 0) : 0;
     const reverseVariants = reverse && !editingId
       ? [...new Set([number, number.split("").reverse().join("")])]
       : [number];
-    const todVariants = todAmount > 0 && !editingId && entryType === "3" ? uniquePermutations(number) : [];
+    const todVariants = todAmount > 0 && !editingId && entryType === "3"
+      ? uniquePermutations(number).filter((variant) => topAmount <= 0 || variant !== number)
+      : [];
     const variants = [...new Set([...reverseVariants, ...todVariants])];
     const closedVariant = variants.find((value) => closedSet.has(value));
     if (closedVariant) { setNotice(`เลข ${closedVariant} ปิดรับในงวดนี้ ไม่สามารถซื้อได้`); return; }
-    const amounts = { top: Number(top || 0), tod: todAmount, bottom: Number(bottom || 0) };
+    const amounts = { top: topAmount, tod: todAmount, bottom: Number(bottom || 0) };
     if (Object.values(amounts).some((n) => !Number.isFinite(n) || n < 0) || Object.values(amounts).every((n) => n === 0)) {
       setNotice("กรุณากรอกยอดเงินที่มากกว่า 0"); return;
     }
@@ -544,6 +631,12 @@ export function EntryPage() {
                 <section className="order-2 sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-20 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur lg:bottom-3 sm:p-3.5">
                   <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-bold text-[#102356]">3. คีย์เลข</h2><span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">ระบบเลือกอัตโนมัติ: {entryType === "run" ? "วิ่ง" : `${entryType} ตัว`}</span></div>
                   <div className="mb-3 rounded-lg border border-blue-100 bg-blue-50/60 p-2.5">
+                    <div className="mb-2 flex flex-wrap items-center gap-2">
+                      <input ref={imageRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(event) => void readImage(event.target.files?.[0])} />
+                      <Button type="button" variant="outline" size="sm" onClick={() => imageRef.current?.click()} disabled={!open || ocrBusy}><Upload className="size-4" /> {ocrBusy ? "กำลังอ่านรูป…" : "อ่านจากรูปภาพ"}</Button>
+                      <span className="text-[11px] text-slate-500">ถ่ายรูปหรือเลือกรูปโพยได้ · ตรวจผลก่อนบันทึก</span>
+                    </div>
+                    {imagePreviewUrl && <div className="mb-2 flex items-start gap-2 rounded-lg border border-blue-100 bg-white p-2"><Image src={imagePreviewUrl} alt="ตัวอย่างรูปโพยที่เลือก" width={160} height={112} unoptimized className="max-h-28 w-40 rounded object-contain" /><button type="button" onClick={() => setImagePreviewUrl(null)} className="text-xs text-slate-500 underline">ล้างรูป</button></div>}
                     <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold text-blue-900">วางข้อความหลายบรรทัดแล้วแปลงอัตโนมัติ</p><span className="text-[11px] text-blue-700">เช่น บน → 7350 หรือ 524 30x30</span></div>
                     <div className="mt-2 flex flex-col gap-2 sm:flex-row"><textarea value={autoText} onChange={(event) => setAutoText(event.target.value)} placeholder={'บน\n7350\nล่าง\n4350'} aria-label="ข้อความคีย์โพยอัตโนมัติ" className="min-h-20 min-w-0 flex-1 resize-y rounded-lg border border-blue-200 bg-white px-3 py-2 font-mono text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600" /><Button type="button" size="sm" onClick={applyAutoEntry} disabled={!open || !autoText.trim()} className="sm:self-end">แปลงลงตาราง</Button></div>
                   </div>
