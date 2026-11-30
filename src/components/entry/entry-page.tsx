@@ -9,17 +9,18 @@ import { TopBar } from "@/components/layout/top-bar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/state-panels";
 import { useRemote } from "@/hooks/use-remote";
-import { DEFAULT_DISCOUNT_CONFIG, discountForLinesAtAggregate, normalizeDiscounts } from "@/lib/discount";
+import { DEFAULT_DISCOUNT_CONFIG, discountForLinesAtAggregate, discountPercentsForAggregate, normalizeDiscounts } from "@/lib/discount";
 import { formatDate, formatNumber } from "@/lib/format";
 import type { BetLine, Lottery, Period } from "@/lib/types";
 import { fetchDiscountTier } from "@/services/risk-service";
 import { autoSaveBill, createCollector, fetchDealers, fetchLedger, fetchPeriods } from "@/services/dealers-service";
 
 type EntryType = "2" | "3" | "run";
-type EntryRow = { id: string; number: string; type: EntryType; top: number; tod: number; bottom: number };
+type EntryRow = { id: string; number: string; type: EntryType; top: number; tod: number; bottom: number; todSide?: "top" | "bottom"; useLimitedRate?: boolean };
 type SheetMap = Record<string, EntryRow[]>;
 const EMPTY_ROWS: EntryRow[] = [];
 
@@ -87,7 +88,9 @@ function rowsFromBill(lines: BetLine[]): EntryRow[] {
   const rows = new Map<string, EntryRow>();
   for (const line of lines) {
     const type: EntryType = line.type.startsWith("run") ? "run" : line.type.endsWith("3") ? "3" : "2";
-    const row = rows.get(`${type}:${line.number}`) ?? { id: `bill-${line.number}-${type}`, number: line.number, type, top: 0, tod: 0, bottom: 0 };
+    const row = rows.get(`${type}:${line.number}`) ?? { id: `bill-${line.number}-${type}`, number: line.number, type, top: 0, tod: 0, bottom: 0, todSide: line.todSide, useLimitedRate: line.useLimitedRate };
+    if (line.useLimitedRate !== undefined) row.useLimitedRate = line.useLimitedRate;
+    if (line.type === "tod3" && line.todSide !== undefined) row.todSide = line.todSide;
     if (line.type === "top3" || line.type === "top2" || line.type === "runTop") row.top += line.amount;
     if (line.type === "tod3") row.tod += line.amount;
     if (line.type === "bottom3" || line.type === "bottom2" || line.type === "runBottom") row.bottom += line.amount;
@@ -102,7 +105,8 @@ function linesOfRows(sheetRows: EntryRow[]): BetLine[] {
     const map: Partial<Record<"top" | "tod" | "bottom", BetLine["type"]>> = types[row.type];
     return (["top", "tod", "bottom"] as const).flatMap((field) => {
       const type = map[field];
-      return type && row[field] > 0 ? [{ type, number: row.number, amount: row[field] }] : [];
+      const todSide = field === "tod" ? (row.todSide ?? (row.top > 0 ? "top" : "bottom")) : undefined;
+      return type && row[field] > 0 ? [{ type, number: row.number, amount: row[field], ...(todSide ? { todSide } : {}), ...(row.useLimitedRate === undefined ? {} : { useLimitedRate: row.useLimitedRate }) }] : [];
     });
   });
 }
@@ -223,6 +227,7 @@ export function EntryPage() {
   const [ocrBusy, setOcrBusy] = useState(false);
   const [entryType, setEntryType] = useState<EntryType>("3");
   const [number, setNumber] = useState("");
+  const [useLimitedRate, setUseLimitedRate] = useState(false);
   const [top, setTop] = useState("");
   const [tod, setTod] = useState("");
   const [bottom, setBottom] = useState("");
@@ -252,7 +257,7 @@ export function EntryPage() {
         if (stored) {
           const parsed = JSON.parse(stored) as SheetMap;
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            setSheets(parsed);
+            setSheets((current) => ({ ...parsed, ...current }));
           }
         }
       } catch {
@@ -274,6 +279,13 @@ export function EntryPage() {
   const prefix = [lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? ""].join("|");
   const key = sheetKey(lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? "", sheet);
   const rows = sheets[key] ?? EMPTY_ROWS;
+
+  useEffect(() => {
+    if (!dealer || !period || !collector || !open) return;
+    const focusTimer = window.setTimeout(() => numberRef.current?.focus(), 0);
+    return () => window.clearTimeout(focusTimer);
+  }, [dealer?.id, period?.id, collector?.id, open]);
+
   const totals = amountsFor(rows);
   const allRows = Object.entries(sheets).filter(([k]) => k.startsWith(`${prefix}|`)).flatMap(([, value]) => value);
   const allTotals = amountsFor(allRows);
@@ -286,6 +298,7 @@ export function EntryPage() {
   const collectorExistingLines = collectorBills.flatMap((bill) => bill.lines);
   const collectorAggregateLines = [...collectorExistingLines, ...linesOfRows(collectorDraftRows)];
   const discountAmount = discountForLinesAtAggregate(linesOfRows(rows), collectorAggregateLines, discountConfig);
+  const { numberPercent: numberDiscountPercent, runPercent: runDiscountPercent } = discountPercentsForAggregate(collectorAggregateLines, discountConfig);
   const discountPercent = totals.total > 0 ? (discountAmount / totals.total) * 100 : 0;
   const netAmount = Math.round((totals.total - discountAmount) * 100) / 100;
   const paidAmount = Number(paidInput || 0);
@@ -299,6 +312,20 @@ export function EntryPage() {
     const bill = collectorBills.find((item) => item.sheet === sheet);
     if (!bill) return;
     const restoredRows = rowsFromBill(bill.lines);
+
+    // A locally edited draft is newer than the bill snapshot returned by the
+    // API. Do not let a slow ledger response overwrite a row the user just
+    // added to the current sheet.
+    let hasLocalDraft = false;
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      const parsed = stored ? JSON.parse(stored) as SheetMap : null;
+      hasLocalDraft = Boolean(parsed && Object.prototype.hasOwnProperty.call(parsed, key));
+    } catch {
+      // Fall back to the server snapshot if local storage cannot be read.
+    }
+    if (hasLocalDraft) return;
+
     queueMicrotask(() => {
       setSheets((current) => {
         const currentRows = current[key] ?? EMPTY_ROWS;
@@ -314,9 +341,28 @@ export function EntryPage() {
     };
   }, [imagePreviewUrl]);
 
-  const limitedNumbers = period?.limitedNumbers ?? [];
+  // API data can contain numeric values or accidental surrounding spaces.
+  // Normalize before comparing with the string entered in the key form.
+  const limitedNumbers = (period?.limitedNumbers ?? []).map((value) => String(value).trim()).filter(Boolean);
   const limitedSet = new Set(limitedNumbers);
-  const closedSet = new Set(period?.closedNumbers ?? []);
+  const closedSet = new Set((period?.closedNumbers ?? []).map((value) => String(value).trim()).filter(Boolean));
+
+  useEffect(() => {
+    if (!open || !dealer || !period || !collector) return;
+    function captureNumberKey(event: globalThis.KeyboardEvent) {
+      if (!/^\d$/.test(event.key)) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target?.tagName ?? "")) return;
+      event.preventDefault();
+      setNumber(event.key);
+      setEntryType(entryTypeForNumber(event.key));
+      setUseLimitedRate(limitedSet.has(event.key));
+      numberRef.current?.focus();
+    }
+    window.addEventListener("keydown", captureNumberKey);
+    return () => window.removeEventListener("keydown", captureNumberKey);
+  }, [dealer?.id, period?.id, collector?.id, open, limitedNumbers.join(",")]);
+
   const limitedAmounts: Record<string, number> = {};
   const purchasedByNumber = new Map<string, number>();
   for (const bill of ledgerRemote.data?.bills ?? []) for (const line of bill.lines) purchasedByNumber.set(line.number, (purchasedByNumber.get(line.number) ?? 0) + line.amount);
@@ -326,6 +372,19 @@ export function EntryPage() {
   const excessByNumber = (value: string) => Math.max(0, Math.round(((purchasedByNumber.get(value) ?? 0) + (draftByNumber.get(value) ?? 0) - (limitedAmounts[value] ?? 0)) * 100) / 100);
   const sheetNumbers = Array.from(new Set([1, 2, 3, sheet, ...collectorBills.map((bill) => bill.sheet), ...Object.keys(sheets).filter((k) => k.startsWith(`${prefix}|`)).map((k) => Number(k.split("|").at(-1)))]))
     .filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
+
+  function addSheet() {
+    const next = Math.max(...sheetNumbers) + 1;
+    const nextKey = sheetKey(lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? "", next);
+    const nextSheets = nextKey in sheets ? sheets : { ...sheets, [nextKey]: [] };
+    setSheets(nextSheets);
+    setSheet(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSheets));
+    } catch {
+      // Keep the sheet in memory if browser storage is unavailable.
+    }
+  }
 
   if (!dealersRemote.loading && !periodsRemote.loading && !dealersRemote.error && !periodsRemote.error && (!dealer || !period)) {
     return (
@@ -343,20 +402,28 @@ export function EntryPage() {
   }
 
   function updateRows(next: EntryRow[]) {
-    setSheets((current) => ({ ...current, [key]: next }));
+    const nextSheets = { ...sheets, [key]: next };
+    setSheets(nextSheets);
     setNotice("");
+
+    // Keep the draft locally before attempting the server sync. This makes
+    // the sheet update immediately and prevents a temporary API/auth error
+    // from discarding entries that the user has just keyed.
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSheets));
+    } catch {
+      // The server remains the source of truth when browser storage is unavailable.
+    }
+
     if (!collector || !period || !next.length || !linesOfRows(next).length) return;
     if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
-    const nextSheets = { ...sheets, [key]: next };
-    void nextSheets;
     autoSaveTimerRef.current = window.setTimeout(() => {
       setAutoSaving(true);
-      void autoSaveBill({ collectorId: collector.id, periodId: period.id, sheet, lines: linesOfRows(next), discountPercent, paidAmount })
+      void autoSaveBill({ collectorId: collector.id, periodId: period.id, sheet, lines: linesOfRows(next), discountPercent, numberDiscountPercent, runDiscountPercent, paidAmount })
         .then(() => {
-          try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...sheets, [key]: next })); } catch { /* backend เป็นข้อมูลหลัก */ }
           setNotice(`แผ่นที่ ${sheet} บันทึกอัตโนมัติแล้ว`);
         })
-        .catch((error) => setNotice(error instanceof Error ? error.message : "บันทึกอัตโนมัติไม่สำเร็จ"))
+        .catch((error) => setNotice(error instanceof Error ? `${error.message} — เก็บรายการไว้ในเครื่องแล้ว รอเชื่อมต่อเพื่อซิงก์` : "บันทึกอัตโนมัติไม่สำเร็จ — เก็บรายการไว้ในเครื่องแล้ว"))
         .finally(() => setAutoSaving(false));
     }, 500);
   }
@@ -433,6 +500,7 @@ export function EntryPage() {
   function clearEntry(clearAmounts = false) {
     setNumber("");
     setEntryType("3");
+    setUseLimitedRate(false);
     setEditingId(null);
     if (clearAmounts) { setTop(""); setTod(""); setBottom(""); }
     numberRef.current?.focus();
@@ -445,20 +513,17 @@ export function EntryPage() {
     if (!new RegExp(`^\\d{${digits}}$`).test(number)) { setNotice(`กรุณากรอกเลข ${digits} หลัก`); numberRef.current?.focus(); return; }
     const topAmount = Number(top || 0);
     const todAmount = entryType === "3" ? Number(tod || 0) : 0;
-    const reverseVariants = reverse && !editingId
-      ? [...new Set([number, number.split("").reverse().join("")])]
-      : [number];
-    const todVariants = todAmount > 0 && !editingId && entryType === "3"
-      ? uniquePermutations(number).filter((variant) => topAmount <= 0 || variant !== number)
-      : [];
-    const variants = [...new Set([...reverseVariants, ...todVariants])];
+    const reverseVariants = reverse && !editingId ? uniquePermutations(number) : [number];
+    const variants = reverseVariants;
     const closedVariant = variants.find((value) => closedSet.has(value));
     if (closedVariant) { setNotice(`เลข ${closedVariant} ปิดรับในงวดนี้ ไม่สามารถซื้อได้`); return; }
     const amounts = { top: topAmount, tod: todAmount, bottom: Number(bottom || 0) };
     if (Object.values(amounts).some((n) => !Number.isFinite(n) || n < 0) || Object.values(amounts).every((n) => n === 0)) {
       setNotice("กรุณากรอกยอดเงินที่มากกว่า 0"); return;
     }
-    const nextRow: EntryRow = { id: editingId ?? entryId("entry"), number, type: entryType, ...amounts };
+    const existingRow = editingId ? rows.find((row) => row.id === editingId) : undefined;
+    const todSide = topAmount > 0 ? "top" : amounts.bottom > 0 ? "bottom" : existingRow?.todSide ?? "top";
+    const nextRow: EntryRow = { id: editingId ?? entryId("entry"), number, type: entryType, ...amounts, todSide, useLimitedRate: limitedSet.has(number) ? useLimitedRate : false };
     if (editingId) {
       updateRows(rows.map((row) => row.id === editingId ? nextRow : row));
       if (exceededNumbers.has(number)) setNotice(`เลข ${number} เกินวงเงิน ${money(excessByNumber(number))} กรุณาตรวจสอบก่อนออกบิล`);
@@ -472,8 +537,10 @@ export function EntryPage() {
         id: entryId("entry", variant),
         number: variant,
         type: entryType,
+        todSide: topAmount > 0 ? "top" : amounts.bottom > 0 ? "bottom" : "top",
+        useLimitedRate: limitedSet.has(variant) ? useLimitedRate : false,
         top: reverseVariants.includes(variant) ? amounts.top : 0,
-        tod: todVariants.includes(variant) ? amounts.tod : 0,
+        tod: amounts.tod,
         bottom: reverseVariants.includes(variant) ? amounts.bottom : 0,
       });
     }
@@ -487,6 +554,7 @@ export function EntryPage() {
   function editRow(row: EntryRow) {
     setEditingId(row.id);
     setEntryType(row.type);
+    setUseLimitedRate(row.useLimitedRate ?? limitedSet.has(row.number));
     setNumber(row.number);
     setTop(row.top ? String(row.top) : "");
     setTod(row.tod ? String(row.tod) : "");
@@ -600,7 +668,7 @@ export function EntryPage() {
                   <SelectContent>{sheetNumbers.map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
                 </Select>
               </label>
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-1"><span className="shrink-0 text-xs font-medium text-slate-500">แผ่นที่</span>{sheetNumbers.map((n) => <button key={n} type="button" onClick={() => setSheet(n)} className={`size-8 shrink-0 rounded-lg border text-sm font-semibold ${n === sheet ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 text-slate-700 hover:border-blue-300"}`}>{n}</button>)}<button type="button" onClick={() => setSheet(Math.max(...sheetNumbers) + 1)} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-blue-200 px-2 text-sm font-medium text-blue-600"><Plus className="size-3.5" /> เพิ่มแผ่น</button></div>
+              <div className="hidden" aria-hidden="true" />
             </div>
 
             <div className="hidden mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
@@ -608,8 +676,8 @@ export function EntryPage() {
               {addingCollector && <form onSubmit={(e) => { void addCollector(e); }} className="flex min-w-56 flex-1 gap-2"><Input value={newCollector} onChange={(e) => setNewCollector(e.target.value)} placeholder="ชื่อลูกค้าหลัก" aria-label="ชื่อลูกค้าหลักใหม่" /><Button type="submit" size="sm">บันทึก</Button></form>}
             </div>
 
-            <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 lg:grid-cols-[200px_minmax(0,1fr)] xl:grid-cols-[200px_minmax(0,1fr)_260px]">
-              <aside className="min-w-0 space-y-3 max-lg:order-3">
+            <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 lg:grid-cols-[200px_120px_minmax(0,1fr)] xl:grid-cols-[200px_120px_minmax(0,1fr)_260px]">
+              <aside className="min-w-0 space-y-3 max-lg:order-1">
                 <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
                   <h2 className="font-bold text-[#102356]">ลูกค้าหลัก</h2>
                   <p className="mt-0.5 text-xs text-slate-500">เลือกลูกค้าที่ต้องการคีย์โพย</p>
@@ -620,14 +688,14 @@ export function EntryPage() {
                   {addingCollector && <form onSubmit={(e) => { void addCollector(e); }} className="mt-2 flex gap-2"><Input value={newCollector} onChange={(e) => setNewCollector(e.target.value)} placeholder="ชื่อลูกค้าหลัก" aria-label="ชื่อลูกค้าหลักใหม่" /><Button type="submit" size="sm">บันทึก</Button></form>}
                 </section>
               </aside>
-              <aside className="hidden min-w-0 space-y-3 max-lg:order-3">
+              <aside className="min-w-0 space-y-3 max-lg:order-2">
                 <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
                   <h2 className="font-bold text-[#102356]">แผ่นโพย</h2><p className="mt-0.5 text-xs text-slate-500">ลูกค้าเดียวมีหลายแผ่นได้</p>
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">{sheetNumbers.map((n) => <button key={n} type="button" onClick={() => setSheet(n)} className={`size-8 rounded-lg border text-sm font-semibold ${n === sheet ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 text-slate-700 hover:border-blue-300"}`}>{n}</button>)}<button type="button" onClick={() => setSheet(Math.max(...sheetNumbers) + 1)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 px-2 text-sm font-medium text-blue-600"><Plus className="size-3.5" /> เพิ่มแผ่น</button></div>
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">{sheetNumbers.map((n) => <button key={n} type="button" onClick={() => setSheet(n)} className={`size-8 rounded-lg border text-sm font-semibold ${n === sheet ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 text-slate-700 hover:border-blue-300"}`}>{n}</button>)}<button type="button" onClick={addSheet} disabled={rows.length === 0} className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 px-2 text-sm font-medium text-blue-600 disabled:cursor-not-allowed disabled:opacity-40"><Plus className="size-3.5" /> เพิ่มแผ่น</button></div>
                 </section>
               </aside>
 
-              <div className="min-w-0 flex flex-col gap-3 max-lg:order-1">
+              <div className="min-w-0 flex flex-col gap-3 max-lg:order-3">
                 <section className="order-2 sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-20 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur lg:bottom-3 sm:p-3.5">
                   <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-bold text-[#102356]">3. คีย์เลข</h2><span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">ระบบเลือกอัตโนมัติ: {entryType === "run" ? "วิ่ง" : `${entryType} ตัว`}</span></div>
                   <div className="mb-3 rounded-lg border border-blue-100 bg-blue-50/60 p-2.5">
@@ -641,12 +709,13 @@ export function EntryPage() {
                     <div className="mt-2 flex flex-col gap-2 sm:flex-row"><textarea value={autoText} onChange={(event) => setAutoText(event.target.value)} placeholder={'บน\n7350\nล่าง\n4350'} aria-label="ข้อความคีย์โพยอัตโนมัติ" className="min-h-20 min-w-0 flex-1 resize-y rounded-lg border border-blue-200 bg-white px-3 py-2 font-mono text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600" /><Button type="button" size="sm" onClick={applyAutoEntry} disabled={!open || !autoText.trim()} className="sm:self-end">แปลงลงตาราง</Button></div>
                   </div>
                   <form onSubmit={addEntry} onKeyDown={(e) => { if (handleShortcut(e.key)) e.preventDefault(); if (e.key === "Escape") { e.preventDefault(); clearEntry(); } }} className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(80px,1.2fr)_repeat(3,minmax(65px,0.8fr))_auto]">
-                    <label className="text-xs font-medium text-slate-600">เลข<Input ref={numberRef} value={number} onChange={(e) => { const value = e.target.value.replace(/\D/g, "").slice(0, 3); setNumber(value); setEntryType(entryTypeForNumber(value)); }} onKeyDown={(e) => moveOnEnter(e, topRef)} maxLength={3} inputMode="numeric" autoComplete="off" className={`mt-1 h-9 font-mono text-lg ${numberTone(entryType)}`} aria-label="เลข" /></label>
+                    <label className="text-xs font-medium text-slate-600">เลข<Input ref={numberRef} value={number} onChange={(e) => { const value = e.target.value.replace(/\D/g, "").slice(0, 3); setNumber(value); setEntryType(entryTypeForNumber(value)); setUseLimitedRate(limitedSet.has(value)); }} onKeyDown={(e) => moveOnEnter(e, topRef)} maxLength={3} inputMode="numeric" autoComplete="off" className={`mt-1 h-9 font-mono text-lg ${numberTone(entryType)}`} aria-label="เลข" /></label>
                     <label className="text-xs font-medium text-slate-600">บน<Input ref={topRef} value={top} onChange={(e) => setTop(e.target.value)} onFocus={selectAmountOnFocus} onKeyDown={(e) => moveOnEnter(e, entryType === "3" ? todRef : bottomRef)} type="number" min="0" inputMode="numeric" className="mt-1" aria-label="บน" /></label>
                     <label className="text-xs font-medium text-slate-600">โต๊ด<Input ref={todRef} value={tod} onChange={(e) => setTod(e.target.value)} onFocus={selectAmountOnFocus} onKeyDown={(e) => moveOnEnter(e, bottomRef)} type="number" min="0" inputMode="numeric" disabled={entryType !== "3"} className="mt-1" aria-label="โต๊ด" /></label>
                     <label className="text-xs font-medium text-slate-600">ล่าง<Input ref={bottomRef} value={bottom} onChange={(e) => setBottom(e.target.value)} onFocus={selectAmountOnFocus} type="number" min="0" inputMode="numeric" className="mt-1" aria-label="ล่าง" /></label>
                     <Button type="submit" disabled={!open} className="col-span-2 sm:col-span-1"><Plus className="size-4" /> {editingId ? "อัปเดตรายการ" : "เพิ่มรายการ"}</Button>
                   </form>
+                  {limitedSet.has(number) && <div className={`mt-2 inline-flex items-center gap-2 text-xs font-medium ${useLimitedRate ? "text-red-700" : "text-slate-500"}`}><Switch checked={useLimitedRate} onCheckedChange={setUseLimitedRate} aria-label="ใช้อัตราเลขอั้น" className="data-[state=checked]:bg-red-600" /> {useLimitedRate ? "อัตราอั้น" : "จ่ายเต็ม"} <span className="font-normal text-slate-500">(เปิดอัตโนมัติ)</span></div>}
                   <div className="mt-2.5 flex flex-wrap items-center gap-4 text-xs text-slate-600"><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={reverse} onChange={(e) => setReverse(e.target.checked)} className="accent-blue-600" /> กลับเลข <span className="text-slate-400">(F9)</span></label><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={lockAmount} onChange={(e) => setLockAmount(e.target.checked)} className="accent-blue-600" /> ล็อกยอดเงิน <span className="text-slate-400">(F8)</span></label><span className="ml-auto text-slate-400">Enter เพิ่มรายการ · Tab ช่องถัดไป · Esc ล้างช่อง</span></div>
                 </section>
                 <section className="order-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -654,12 +723,12 @@ export function EntryPage() {
                   <div className="max-h-[45vh] space-y-2 overflow-y-auto p-3 sm:hidden">
                     {rows.length === 0 && <p className="py-5 text-center text-sm text-slate-500">ยังไม่มีเลขในแผ่นนี้ เริ่มคีย์เลขด้านบน</p>}
                     {rows.map((row, i) => <article key={row.id} className={`rounded-lg border p-3 ${exceededNumbers.has(row.number) ? "border-red-400 bg-red-50" : limitedSet.has(row.number) ? "border-amber-300 bg-amber-50" : `border-slate-200 ${numberRowTone(row.type)}`}`}>
-                      <div className="flex items-start justify-between gap-2"><div><p className="text-xs text-slate-500">รายการ {i + 1} · {row.type === "run" ? "วิ่ง" : `${row.type} ตัว`}</p><p className={`text-xl font-bold tracking-wider ${numberTone(row.type)}`}>{row.number}{limitedSet.has(row.number) && <span className="ml-2 rounded bg-amber-200 px-1.5 py-0.5 align-middle text-xs tracking-normal text-amber-900">เลขอั้น</span>}</p></div><p className="text-lg font-bold tabular-nums text-blue-700">{money(rowTotal(row))}</p></div>
+                      <div className="flex items-start justify-between gap-2"><div><p className="text-xs text-slate-500">รายการ {i + 1} · {row.type === "run" ? "วิ่ง" : `${row.type} ตัว`}</p><p className={`text-xl font-bold tracking-wider ${numberTone(row.type)}`}>{row.number}</p></div><div className="text-right"><p className="text-lg font-bold tabular-nums text-blue-700">{money(rowTotal(row))}{limitedSet.has(row.number) && <span className={`ml-2 rounded px-1.5 py-0.5 align-middle text-xs tracking-normal ${row.useLimitedRate !== false ? "bg-red-100 text-red-700" : "bg-slate-200 text-slate-600"}`}>เลขอั้น</span>}</p>{limitedSet.has(row.number) && <div className={`mt-1 inline-flex items-center gap-1 text-[11px] font-medium ${row.useLimitedRate !== false ? "text-red-700" : "text-slate-500"}`}><Switch checked={row.useLimitedRate !== false} onCheckedChange={(checked) => updateRows(rows.map((item) => item.id === row.id ? { ...item, useLimitedRate: checked } : item))} aria-label={`ใช้อัตราเลขอั้นสำหรับเลข ${row.number}`} className="h-5 w-9 data-[state=checked]:bg-red-600 [&_[data-state=checked]]:data-[state=checked]:translate-x-[18px]" /> {row.useLimitedRate !== false ? "อัตราอั้น" : "จ่ายเต็ม"}</div>}</div></div>
                       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">{row.top > 0 && <span>บน {money(row.top)}</span>}{row.tod > 0 && <span>โต๊ด {money(row.tod)}</span>}{row.bottom > 0 && <span>ล่าง {money(row.bottom)}</span>}{exceededNumbers.has(row.number) && <span className="font-semibold text-red-700">เกินวงเงิน {money(excessByNumber(row.number))}</span>}</div>
                       <div className="mt-2 flex justify-end gap-2 border-t border-slate-200 pt-2"><Button type="button" variant="outline" size="sm" onClick={() => editRow(row)} aria-label={`แก้ไขเลข ${row.number}`}><Pencil className="size-4" /> แก้ไข</Button><Button type="button" variant="outline" size="sm" onClick={() => updateRows(rows.filter((item) => item.id !== row.id))} aria-label={`ลบเลข ${row.number}`}><Trash2 className="size-4" /> ลบ</Button></div>
                     </article>)}
                   </div>
-                  <div className="hidden max-h-[46vh] overflow-auto sm:block"><table className="w-full text-center text-sm"><thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold text-slate-600"><tr><th className="px-1.5 py-1.5">ลำดับ</th><th className="px-1.5 py-1.5">เลข</th><th className="px-1.5 py-1.5">บน</th><th className="px-1.5 py-1.5">โต๊ด</th><th className="px-1.5 py-1.5">ล่าง</th><th className="px-1.5 py-1.5">รวม</th><th className="px-1.5 py-1.5">จัดการ</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row, i) => <tr key={row.id} className={exceededNumbers.has(row.number) ? "bg-red-50" : limitedSet.has(row.number) ? "bg-amber-50" : numberRowTone(row.type)}><td className="px-1.5 py-1.5 text-slate-500">{i + 1}</td><td className={`px-1.5 py-1.5 text-[15px] font-bold ${numberTone(row.type)}`}>{row.number}{limitedSet.has(row.number) && <span className="ml-1 rounded bg-amber-200 px-1 text-[10px] text-amber-900">อั้น</span>}</td><td className="px-1.5 py-1.5 tabular-nums">{row.top ? formatNumber(row.top) : "—"}</td><td className="px-1.5 py-1.5 tabular-nums">{row.tod ? formatNumber(row.tod) : "—"}</td><td className="px-1.5 py-1.5 tabular-nums">{row.bottom ? formatNumber(row.bottom) : "—"}</td><td className="px-1.5 py-1.5 font-bold tabular-nums text-blue-700">{formatNumber(rowTotal(row))}</td><td className="px-1 py-0.5"><div className="flex justify-center"><button type="button" aria-label={`แก้ไขเลข ${row.number}`} onClick={() => editRow(row)} className="rounded p-1.5 text-blue-600 hover:bg-blue-50 max-md:p-2.5"><Pencil className="size-4" /></button><button type="button" aria-label={`ลบเลข ${row.number}`} onClick={() => updateRows(rows.filter((item) => item.id !== row.id))} className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 max-md:p-2.5"><Trash2 className="size-4" /></button></div></td></tr>)}<tr className="bg-blue-50/30"><td className="px-1.5 py-1.5 text-slate-500">{rows.length + 1}</td><td colSpan={6} className="px-1.5 py-1.5 text-left text-xs text-slate-400">เพิ่มรายการใหม่ในช่องคีย์ด้านบน</td></tr></tbody></table></div>
+                  <div className="hidden max-h-[46vh] overflow-auto sm:block"><table className="w-full text-center text-sm"><thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold text-slate-600"><tr><th className="px-1.5 py-1.5">ลำดับ</th><th className="px-1.5 py-1.5">เลข</th><th className="px-1.5 py-1.5">บน</th><th className="px-1.5 py-1.5">โต๊ด</th><th className="px-1.5 py-1.5">ล่าง</th><th className="px-1.5 py-1.5">รวม</th><th className="px-1.5 py-1.5">อัตราจ่าย</th><th className="px-1.5 py-1.5">จัดการ</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row, i) => <tr key={row.id} className={exceededNumbers.has(row.number) ? "bg-red-50" : limitedSet.has(row.number) ? "bg-amber-50" : numberRowTone(row.type)}><td className="px-1.5 py-1.5 text-slate-500">{i + 1}</td><td className={`px-1.5 py-1.5 text-[15px] font-bold ${numberTone(row.type)}`}>{row.number}</td><td className="px-1.5 py-1.5 tabular-nums">{row.top ? formatNumber(row.top) : "—"}</td><td className="px-1.5 py-1.5 tabular-nums">{row.tod ? formatNumber(row.tod) : "—"}</td><td className="px-1.5 py-1.5 tabular-nums">{row.bottom ? formatNumber(row.bottom) : "—"}</td><td className="px-1.5 py-1.5 font-bold tabular-nums text-blue-700">{formatNumber(rowTotal(row))}{limitedSet.has(row.number) && <span className={`ml-1 rounded px-1 text-[10px] ${row.useLimitedRate !== false ? "bg-red-100 text-red-700" : "bg-slate-200 text-slate-600"}`}>อั้น</span>}</td><td className="px-1.5 py-1.5"><div className={`flex items-center justify-center gap-1 text-[10px] font-medium ${row.useLimitedRate !== false ? "text-red-700" : "text-slate-500"}`}>{limitedSet.has(row.number) && <><Switch checked={row.useLimitedRate !== false} onCheckedChange={(checked) => updateRows(rows.map((item) => item.id === row.id ? { ...item, useLimitedRate: checked } : item))} aria-label={`ใช้อัตราเลขอั้นสำหรับเลข ${row.number}`} className="h-5 w-9 data-[state=checked]:bg-red-600 [&_[data-state=checked]]:data-[state=checked]:translate-x-[18px]" />{row.useLimitedRate !== false ? "อัตราอั้น" : "จ่ายเต็ม"}</>}</div></td><td className="px-1 py-0.5"><div className="flex justify-center"><button type="button" aria-label={`แก้ไขเลข ${row.number}`} onClick={() => editRow(row)} className="rounded p-1.5 text-blue-600 hover:bg-blue-50 max-md:p-2.5"><Pencil className="size-4" /></button><button type="button" aria-label={`ลบเลข ${row.number}`} onClick={() => updateRows(rows.filter((item) => item.id !== row.id))} className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 max-md:p-2.5"><Trash2 className="size-4" /></button></div></td></tr>)}<tr className="bg-blue-50/30"><td className="px-1.5 py-1.5 text-slate-500">{rows.length + 1}</td><td colSpan={7} className="px-1.5 py-1.5 text-left text-xs text-slate-400">เพิ่มรายการใหม่ในช่องคีย์ด้านบน</td></tr></tbody></table></div>
                   <div className="grid gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2 text-sm sm:grid-cols-[auto_1fr_1fr_1fr]"><span className="font-semibold">{formatNumber(rows.length)} รายการ</span><span>บน <strong className="ml-2 text-blue-700">{money(totals.top)}</strong></span><span>โต๊ด <strong className="ml-2 text-blue-700">{money(totals.tod)}</strong></span><span>ล่าง <strong className="ml-2 text-blue-700">{money(totals.bottom)}</strong></span></div>
                 </section>
 
@@ -677,7 +746,7 @@ export function EntryPage() {
                 {notice && <p role="status" className="order-6 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800">{notice}</p>}
               </div>
 
-              <aside className="min-w-0 space-y-3 max-lg:order-2 lg:col-start-2 xl:col-start-3 xl:row-start-1">
+              <aside className="min-w-0 space-y-3 max-lg:order-4 xl:col-start-4 xl:row-start-1">
                 <section className="rounded-xl bg-gradient-to-br from-[#152b50] to-[#0a1832] p-3.5 text-white shadow-sm"><div className="flex items-center justify-between text-sm"><h2 className="font-semibold">ยอดแผ่นนี้</h2><span>{formatNumber(rows.length)} รายการ</span></div><p className="mt-2 text-3xl font-bold tabular-nums">{money(totals.total)}</p></section>
                 <section className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h2 className="font-bold text-[#102356]">5. {collector.name} · ทุกบิลในงวด</h2><p className="mt-1 text-xs text-slate-500">{formatNumber(customerBills.length)} บิลที่บันทึกแล้ว</p><dl className="mt-3 space-y-2 text-sm"><div className="flex justify-between"><dt>ยอดบิลสุทธิ</dt><dd className="font-semibold tabular-nums">{money(customerBilled)}</dd></div><div className="flex justify-between text-emerald-700"><dt>รับแล้ว</dt><dd className="font-semibold tabular-nums">{money(customerReceived)}</dd></div><div className="flex justify-between border-t pt-2 text-orange-700"><dt>คงเหลือ</dt><dd className="font-bold tabular-nums">{money(customerOwed)}</dd></div></dl>{customerBills.length > 0 && <div className="mt-3 max-h-56 space-y-2 overflow-y-auto border-t pt-3">{customerBills.map((bill) => <div key={bill.id} className="rounded-lg bg-slate-50 p-2 text-xs"><div className="flex justify-between font-semibold"><span>{bill.no}</span><span>{money(bill.amount)}</span></div><div className="mt-1 flex justify-between text-slate-500"><span>รับ {money(bill.amount - bill.outstanding)}</span><span>ค้าง {money(bill.outstanding)}</span></div>{bill.prize > 0 && <p className="mt-1 text-emerald-700">รางวัลต้องจ่าย {money(bill.prize)}</p>}</div>)}</div>}</section>
                 <section className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h2 className="mb-2 font-bold text-[#102356]">สรุปยอด</h2><table className="w-full text-sm"><thead className="bg-slate-50 text-xs text-slate-600"><tr><th className="px-2 py-1.5 text-left">ประเภท</th><th className="px-2 py-1.5 text-right">แผ่นนี้</th><th className="px-2 py-1.5 text-right">ลูกค้านี้</th></tr></thead><tbody>{categories.map(([label, getAmount]) => { const here = rows.reduce((sum, row) => sum + getAmount(row), 0); const all = allRows.reduce((sum, row) => sum + getAmount(row), 0); return <tr key={label} className="border-b border-slate-100"><th className="px-2 py-1 text-left text-[13px] font-medium">{label}</th><td className={`px-2 py-1 text-right tabular-nums ${here ? "" : "text-slate-300"}`}>{formatNumber(here)}</td><td className={`px-2 py-1 text-right tabular-nums ${all ? "" : "text-slate-300"}`}>{formatNumber(all)}</td></tr>; })}</tbody><tfoot className="bg-blue-50 font-bold text-blue-700"><tr><td className="px-2 py-1.5">รวม</td><td className="px-2 py-1.5 text-right tabular-nums">{formatNumber(totals.total)}</td><td className="px-2 py-1.5 text-right tabular-nums">{formatNumber(allTotals.total)}</td></tr></tfoot></table></section>

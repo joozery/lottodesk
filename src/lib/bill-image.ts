@@ -18,7 +18,8 @@ const C = {
   panel: "#f1f5f9",
   white: "#ffffff",
 };
-const baht = (n: number) => `฿${formatNumber(n)}`;
+const formatMoney = (n: number) => formatNumber(Math.round(n));
+const baht = (n: number) => `฿${formatMoney(n)}`;
 
 function discountBreakdown(view: BillView) {
   const { bill } = view;
@@ -26,7 +27,7 @@ function discountBreakdown(view: BillView) {
   const runGross = bill.lines.filter((line) => line.type === "runTop" || line.type === "runBottom").reduce((sum, line) => sum + line.amount, 0);
   const numberPercent = bill.specialNumberDiscountPercent ?? bill.discountPercent ?? 0;
   // Legacy bills without a separate run discount use the current 8% rule until migration runs.
-  const runPercent = 8;
+  const runPercent = bill.specialRunDiscountPercent ?? 8;
   return {
     numberPercent,
     runPercent,
@@ -136,7 +137,7 @@ export async function renderBillImage(view: BillView): Promise<Blob> {
     font(700, 24);
     text(number, PAD + tableColW / 2, y + 30, "center", C.ink);
     font(600, 20);
-    TABLE_TYPES.forEach((type, index) => text(values[type] ? formatNumber(values[type]!) : "-", PAD + tableColW * (index + 1) + tableColW / 2, y + 29, "center", C.ink));
+    TABLE_TYPES.forEach((type, index) => text(values[type] ? formatMoney(values[type]!) : "-", PAD + tableColW * (index + 1) + tableColW / 2, y + 29, "center", C.ink));
     ctx.strokeStyle = C.line;
     ctx.lineWidth = 1;
     ctx.strokeRect(PAD, y, tableW, ROW_H);
@@ -168,16 +169,12 @@ export async function renderBillImage(view: BillView): Promise<Blob> {
   text(`รวม (${formatNumber(bill.lines.length)} รายการ)`, PAD + 24, y + 34, "left", C.muted);
   text(baht(bill.grossAmount ?? bill.amount), W - PAD - 24, y + 34, "right", C.ink);
   y += 52;
-  const breakdown = discountBreakdown(view);
-  font(500, 22);
-  text(`ส่วนลดเลข ${formatNumber(breakdown.numberPercent)}% (${baht(breakdown.numberAmount)})`, PAD + 24, y + 28, "left", C.muted);
-  text(`ส่วนลดวิ่ง ${formatNumber(breakdown.runPercent)}% (${baht(breakdown.runAmount)})`, W - PAD - 24, y + 28, "right", C.muted);
-  y += 44 + 8;
+  y += 8;
   roundRect(ctx, PAD, y, W - PAD * 2, 88, 18, C.navy);
   font(600, 32);
-  text("ยอดสุทธิ", PAD + 32, y + 56, "left", C.white);
+  text("ยอดเต็ม", PAD + 32, y + 56, "left", C.white);
   font(700, 46);
-  text(baht(bill.amount), W - PAD - 32, y + 58, "right", C.white);
+  text(baht(bill.grossAmount ?? bill.amount), W - PAD - 32, y + 58, "right", C.white);
   y += 88 + 20;
 
   // ท้ายภาพ
@@ -192,7 +189,7 @@ export async function renderBillImage(view: BillView): Promise<Blob> {
 /** ข้อความสรุปบิล ใช้เป็นข้อความประกอบการแชร์ */
 export function billSummaryText(view: BillView) {
   const { bill, period } = view;
-  const shown = bill.lines.slice(0, 10).map((l) => `${l.number} ${BET_LABEL[l.type]} ${formatNumber(l.amount)}`);
+  const shown = bill.lines.slice(0, 10).map((l) => `${l.number} ${BET_LABEL[l.type]} ${formatMoney(l.amount)}`);
   if (bill.lines.length > 10) shown.push(`…และอีก ${bill.lines.length - 10} รายการ`);
   return [
     `บิล ${bill.no} · ${lotteryLabel[bill.lottery]} งวด ${period ? formatDate(period.drawDate) : "-"}`,

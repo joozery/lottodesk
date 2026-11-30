@@ -12,6 +12,8 @@ const line = z.object({
   type: z.enum(["top3", "tod3", "bottom3", "top2", "bottom2", "runTop", "runBottom"]),
   number: z.string().regex(/^\d+$/, "เลขต้องเป็นตัวเลขเท่านั้น"),
   amount: z.number().positive("ยอดต้องมากกว่า 0").max(10_000_000),
+  todSide: z.enum(["top", "bottom"]).optional(),
+  useLimitedRate: z.boolean().optional(),
 }).superRefine((l, ctx) => {
   if (l.number.length !== DIGITS[l.type]) ctx.addIssue({ code: "custom", message: `${BET_LABEL[l.type]} ต้องมี ${DIGITS[l.type]} หลัก`, path: ["number"] });
 });
@@ -32,6 +34,8 @@ const autoBody = z.object({
   sheet: z.number().int().min(1),
   lines: z.array(line).min(1).max(500),
   discountPercent: z.number().min(0).max(100).default(0),
+  numberDiscountPercent: z.number().min(0).max(100).optional(),
+  runDiscountPercent: z.number().min(0).max(100).optional(),
   paidAmount: z.number().min(0).max(100_000_000).default(0),
 });
 
@@ -101,7 +105,11 @@ export function billsRouter() {
     const collector = dealer?.collectors.find((c) => c._id === body.collectorId);
     if (!collector) throw new HttpError(400, "ไม่พบผู้ส่งโพย");
     const grossAmount = body.lines.reduce((sum, item) => sum + item.amount, 0);
-    const discountAmount = Math.round(grossAmount * body.discountPercent) / 100;
+    const numberGross = body.lines.filter((item) => item.type !== "runTop" && item.type !== "runBottom").reduce((sum, item) => sum + item.amount, 0);
+    const runGross = grossAmount - numberGross;
+    const numberDiscountPercent = body.numberDiscountPercent ?? body.discountPercent;
+    const runDiscountPercent = body.runDiscountPercent ?? body.discountPercent;
+    const discountAmount = Math.round((numberGross * numberDiscountPercent + runGross * runDiscountPercent)) / 100;
     const amount = Math.round((grossAmount - discountAmount) * 100) / 100;
     const existing = await Bill.findOne({ collectorId: body.collectorId, periodId: body.periodId, sheet: body.sheet });
     const paidAmount = body.paidAmount;
@@ -114,7 +122,7 @@ export function billsRouter() {
       lottery: period.lottery,
       periodId: body.periodId,
     });
-    bill.set({ sheet: body.sheet, lines: body.lines, grossAmount, discountPercent: body.discountPercent, discountAmount, amount, outstanding: Math.round((amount - paidAmount) * 100) / 100, rates });
+    bill.set({ sheet: body.sheet, lines: body.lines, grossAmount, discountPercent: grossAmount > 0 ? Math.round((discountAmount / grossAmount) * 10000) / 100 : 0, specialNumberDiscountPercent: numberDiscountPercent, specialRunDiscountPercent: runDiscountPercent, discountAmount, amount, outstanding: Math.round((amount - paidAmount) * 100) / 100, rates });
     await bill.save();
     if (paidAmount > 0) {
       await Payment.findOneAndUpdate(

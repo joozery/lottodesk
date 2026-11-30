@@ -31,7 +31,7 @@ export const pubBill = (d: Doc): Omit<Bill, "prize"> => ({
   specialNumberDiscountPercent: d.specialNumberDiscountPercent ?? undefined,
   specialRunDiscountPercent: d.specialRunDiscountPercent ?? undefined,
   discountAmount: d.discountAmount ?? 0,
-  lines: d.lines.map((l: Doc) => ({ type: l.type, number: l.number, amount: l.amount })),
+  lines: d.lines.map((l: Doc) => ({ type: l.type, number: l.number, amount: l.amount, ...(l.todSide === undefined ? {} : { todSide: l.todSide }), ...(l.useLimitedRate === undefined ? {} : { useLimitedRate: l.useLimitedRate }) })),
   // เงินใช้ทศนิยม 2 ตำแหน่ง ป้องกันเศษ floating point ทำให้บิลที่จ่ายครบยังถูกมองว่าค้าง
   outstanding: Math.max(0, Math.round((d.outstanding ?? 0) * 100) / 100),
   rates: d.rates ?? undefined,

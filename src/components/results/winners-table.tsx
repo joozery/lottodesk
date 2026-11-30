@@ -9,7 +9,8 @@ import { EmptyState } from "@/components/ui/state-panels";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatNumber } from "@/lib/format";
 import type { PrizeResult } from "@/lib/prize";
-import { BET_LABEL, RATES, linePrize } from "@/lib/prize-calc";
+import { ratesForLine } from "@/lib/bills";
+import { BET_LABEL, linePrize } from "@/lib/prize-calc";
 import type { Bill, Dealer } from "@/lib/types";
 
 interface Row {
@@ -28,8 +29,8 @@ function buildRows(bills: Bill[], dealers: Dealer[], result: PrizeResult | null)
       const collector = dealer?.collectors.find((c) => c.id === bill.collectorId);
       const hits = result
         ? bill.lines
-            .filter((l) => linePrize(l, bill.lottery, result, { ...(bill.rates ?? RATES), ...(bill.rateOverrides?.[l.number] ?? {}) }) > 0)
-            .map((l) => `${BET_LABEL[l.type]} ${l.number} (${formatNumber(l.amount)} × ${({ ...(bill.rates ?? RATES), ...(bill.rateOverrides?.[l.number] ?? {}) })[l.type]})`)
+            .filter((l) => linePrize(l, bill.lottery, result, ratesForLine(bill, l)) > 0)
+            .map((l) => `${BET_LABEL[l.type]} ${l.number} (${formatNumber(l.amount)} × ${ratesForLine(bill, l)[l.type]})`)
         : [];
       return {
         bill,

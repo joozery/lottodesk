@@ -68,7 +68,7 @@ export function PeriodsSettingsPage() {
   function addLimitEntry() {
     const number = limitNumber.trim();
     if (!/^\d{1,3}$/.test(number)) return;
-    const numbers = limitReverse && number.length === 3 ? uniquePermutations(number) : [number];
+    const numbers = limitReverse && number.length > 1 ? uniquePermutations(number) : [number];
     setLimitEntries((current) => Object.fromEntries([...Object.entries(current), ...numbers.map((value) => [value, ""])]));
     setLimitNumber("");
   }

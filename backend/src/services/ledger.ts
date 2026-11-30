@@ -62,7 +62,10 @@ export async function buildLedger(q: LedgerQuery): Promise<Ledger> {
       const rateOverrides = b.rateOverrides && Object.keys(b.rateOverrides).length > 0 ? b.rateOverrides : periodLimitedRates;
       const pub = pubBill(b);
       const result = resultByPeriod.get(b.periodId);
-      const prize = result ? pub.lines.reduce((sum, line) => sum + linePrize(line, pub.lottery, result, { ...rates, ...(rateOverrides[line.number] ?? {}) }), 0) : 0;
+      const prize = result ? pub.lines.reduce((sum, line) => {
+        const lineRates = line.useLimitedRate === false ? rates : { ...rates, ...(rateOverrides[line.number] ?? {}) };
+        return sum + linePrize(line, pub.lottery, result, lineRates);
+      }, 0) : 0;
       return { ...pub, rates, rateOverrides, prize };
     }),
     payments: payments.filter((p) => inScope(p.lottery)).map(pubPayment) as Payment[],

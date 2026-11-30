@@ -1,6 +1,5 @@
 import { downloadBlob } from "./bill-image";
 import { formatDate, formatDateTimeFull, formatNumber, lotteryLabel } from "./format";
-import { BET_LABEL } from "./prize-calc";
 import type { LayoffSheet, Period } from "./types";
 
 const W = 1080;
@@ -9,6 +8,20 @@ const ROW_H = 44;
 const MAX_ROWS = 60; // เกินนี้สรุปเป็น "และอีก N รายการ" ในภาพ (ข้อความสรุปมีครบทุกเลข)
 const C = { navy: "#0f2a5c", ink: "#0f172a", muted: "#64748b", line: "#e2e8f0", panel: "#f1f5f9", white: "#ffffff", warn: "#c2410c" };
 const baht = (n: number) => `฿${formatNumber(n)}`;
+
+export type LayoffGroupedRow = { number: string; top?: number; tod?: number; bottom?: number };
+
+export function groupLayoffLines(lines: LayoffSheet["lines"]): LayoffGroupedRow[] {
+  const groups = new Map<string, LayoffGroupedRow>();
+  for (const line of lines) {
+    const row = groups.get(line.number) ?? { number: line.number };
+    if (line.type === "top3" || line.type === "top2" || line.type === "runTop") row.top = (row.top ?? 0) + line.amount;
+    else if (line.type === "tod3") row.tod = (row.tod ?? 0) + line.amount;
+    else if (line.type === "bottom3" || line.type === "bottom2" || line.type === "runBottom") row.bottom = (row.bottom ?? 0) + line.amount;
+    groups.set(line.number, row);
+  }
+  return [...groups.values()].sort((a, b) => Number(a.number) - Number(b.number));
+}
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string) {
   ctx.beginPath();
@@ -28,9 +41,9 @@ function loadImage(src: string) {
 
 /** สร้างภาพแผ่นตีออก (PNG) สำหรับส่งต่อให้เจ้ามือปลายทาง — เรียงตามประเภทแล้วตามเลข */
 export async function renderLayoffImage(sheet: LayoffSheet, period: Period | undefined): Promise<Blob> {
-  const sorted = [...sheet.lines].sort((a, b) => a.type.localeCompare(b.type) || a.number.localeCompare(b.number));
-  const shown = sorted.slice(0, MAX_ROWS);
-  const hidden = sorted.slice(MAX_ROWS);
+  const grouped = groupLayoffLines(sheet.lines);
+  const shown = grouped.slice(0, MAX_ROWS);
+  const hidden = grouped.slice(MAX_ROWS);
   const rows = shown.length + (hidden.length ? 1 : 0);
   const H = 640 + rows * ROW_H + (sheet.note ? 60 : 0);
 
@@ -80,23 +93,24 @@ export async function renderLayoffImage(sheet: LayoffSheet, period: Period | und
   }
   roundRect(ctx, PAD, y, W - PAD * 2, 48, 12, C.panel);
   font(600, 24);
-  text("ประเภท", PAD + 24, y + 32, "left", C.muted);
-  text("เลข", W / 2, y + 32, "center", C.muted);
-  text("ยอดตีออก", W - PAD - 24, y + 32, "right", C.muted);
+  text("เลข", PAD + 24, y + 32, "left", C.muted);
+  text("บน", 520, y + 32, "center", C.muted);
+  text("โต๊ด", 700, y + 32, "center", C.muted);
+  text("ล่าง", W - PAD - 24, y + 32, "right", C.muted);
   y += 48;
-  const drawRow = (label: string, number: string, amount: string, italic = false) => {
-    font(italic ? 400 : 600, 28);
-    text(label, PAD + 24, y + 31, "left", italic ? C.muted : C.ink);
-    font(700, 32);
-    text(number, W / 2, y + 31, "center", C.ink);
+  const drawRow = (row: LayoffGroupedRow, italic = false) => {
+    font(italic ? 400 : 700, 28);
+    text(row.number, PAD + 24, y + 31, "left", italic ? C.muted : C.ink);
     font(600, 28);
-    text(amount, W - PAD - 24, y + 31, "right", C.ink);
+    text(row.top ? baht(row.top) : "-", 520, y + 31, "center", C.ink);
+    text(row.tod ? baht(row.tod) : "-", 700, y + 31, "center", C.ink);
+    text(row.bottom ? baht(row.bottom) : "-", W - PAD - 24, y + 31, "right", C.ink);
     ctx.fillStyle = C.line;
     ctx.fillRect(PAD, y + ROW_H - 1, W - PAD * 2, 1);
     y += ROW_H;
   };
-  shown.forEach((l) => drawRow(BET_LABEL[l.type], l.number, baht(l.amount)));
-  if (hidden.length) drawRow(`และอีก ${formatNumber(hidden.length)} รายการ`, "", baht(hidden.reduce((s, l) => s + l.amount, 0)), true);
+  shown.forEach((row) => drawRow(row));
+  if (hidden.length) drawRow({ number: `+${formatNumber(hidden.length)}`, top: hidden.reduce((s, row) => s + (row.top ?? 0), 0), tod: hidden.reduce((s, row) => s + (row.tod ?? 0), 0), bottom: hidden.reduce((s, row) => s + (row.bottom ?? 0), 0) }, true);
 
   y += 16;
   roundRect(ctx, PAD, y, W - PAD * 2, 88, 18, C.navy);
@@ -113,16 +127,11 @@ export async function renderLayoffImage(sheet: LayoffSheet, period: Period | und
 
 /** ข้อความแผ่นตีออกครบทุกเลข ใช้ส่งทาง LINE หรือคัดลอก */
 export function layoffText(sheet: LayoffSheet, period: Period | undefined) {
-  const groups = new Map<string, string[]>();
-  for (const l of [...sheet.lines].sort((a, b) => a.number.localeCompare(b.number))) {
-    const arr = groups.get(BET_LABEL[l.type]) ?? [];
-    arr.push(`${l.number}=${formatNumber(l.amount)}`);
-    groups.set(BET_LABEL[l.type], arr);
-  }
+  const grouped = groupLayoffLines(sheet.lines);
   return [
     `แผ่นตีออก ${sheet.no} · ${lotteryLabel[sheet.lottery]} งวด ${period ? formatDate(period.drawDate) : "-"}`,
     sheet.target ? `ตีออกให้: ${sheet.target}` : "",
-    ...[...groups].map(([label, items]) => `${label}: ${items.join(" ")}`),
+    ...grouped.map((row) => `${row.number} บน=${formatNumber(row.top ?? 0)} โต๊ด=${formatNumber(row.tod ?? 0)} ล่าง=${formatNumber(row.bottom ?? 0)}`),
     `รวม ${formatNumber(sheet.lines.length)} รายการ ${baht(sheet.total)}`,
     sheet.note ? `หมายเหตุ: ${sheet.note}` : "",
   ].filter(Boolean).join("\n");

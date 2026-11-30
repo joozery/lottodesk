@@ -39,15 +39,20 @@ export function discountForLines(lines: readonly BetLine[], config: DiscountConf
   return discountForLinesAtAggregate(lines, lines, config);
 }
 
+export function discountPercentsForAggregate(aggregateLines: readonly BetLine[], config: DiscountConfig = DEFAULT_DISCOUNT_CONFIG) {
+  const numberGross = aggregateLines.reduce((sum, line) => sum + (line.type === "runTop" || line.type === "runBottom" ? 0 : line.amount), 0);
+  const numberPercent = config.tiers.reduce((percent, tier) => numberGross >= tier.threshold ? tier.percent : percent, config.defaults.number);
+  return { numberPercent, runPercent: config.defaults.run };
+}
+
 export function discountForLinesAtAggregate(lines: readonly BetLine[], aggregateLines: readonly BetLine[], config: DiscountConfig = DEFAULT_DISCOUNT_CONFIG) {
   const grossByType = new Map<BetType, number>();
   const currentByType = new Map<BetType, number>();
   for (const line of aggregateLines) grossByType.set(line.type, (grossByType.get(line.type) ?? 0) + line.amount);
   for (const line of lines) currentByType.set(line.type, (currentByType.get(line.type) ?? 0) + line.amount);
-  const numberGross = [...grossByType].reduce((sum, [type, gross]) => sum + (type === "runTop" || type === "runBottom" ? 0 : gross), 0);
-  const numberPercent = config.tiers.reduce((percent, tier) => numberGross >= tier.threshold ? tier.percent : percent, config.defaults.number);
+  const { numberPercent, runPercent } = discountPercentsForAggregate(aggregateLines, config);
   return [...currentByType].reduce((sum, [type, gross]) => {
-    const percent = type === "runTop" || type === "runBottom" ? config.defaults.run : numberPercent;
+    const percent = type === "runTop" || type === "runBottom" ? runPercent : numberPercent;
     return sum + (gross * percent) / 100;
   }, 0);
 }

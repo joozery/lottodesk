@@ -22,7 +22,6 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 import { BillDetailDrawer } from "./bill-detail-drawer";
 import { BillDetailPanel } from "./bill-detail-panel";
 import { BillKpis, type BillTotals } from "./bill-kpis";
-import { BillList, PAGE_SIZE } from "./bill-list";
 import { BillToolbar } from "./bill-toolbar";
 import { GroupedBillDetail, GroupedBillList } from "./grouped-bill-list";
 import { GroupedBillDiscountEditor } from "./grouped-bill-discount-editor";
@@ -43,7 +42,6 @@ export function BillsPage() {
   const [collectorId, setCollectorId] = useState("all");
   const [periodId, setPeriodId] = useState("all");
   const [nonce, setNonce] = useState(0);
-  const [grouped, setGrouped] = useState(true);
   const [groupDetail, setGroupDetail] = useState<BillView[] | null>(null);
   const { data: discountTier } = useRemote("bills-discount-tier", fetchDiscountTier);
   const discountConfig = normalizeDiscounts(discountTier ?? DEFAULT_DISCOUNT_CONFIG);
@@ -99,13 +97,10 @@ export function BillsPage() {
   const filtered = searched ? searched.filter((v) => matchesStatus(v, status)).sort(SORTERS[sort]) : null;
 
   const total = filtered?.length ?? 0;
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const visible = filtered ? filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE) : null;
   const openView = all?.find((v) => v.bill.id === openId) ?? null;
   // จอใหญ่: แผงรายละเอียดติดข้างรายการ (ถ้ายังไม่ได้เลือก แสดงบิลแรก) · จอเล็ก: drawer เมื่อแตะบิล
   const docked = useMediaQuery("(min-width: 1280px)");
-  const panelView = openView ?? (docked ? visible?.[0] ?? null : null);
+  const panelView = openView;
 
   // เปลี่ยนตัวกรองแล้วกลับไปหน้า 1
   const reset = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(1); };
@@ -187,11 +182,10 @@ export function BillsPage() {
                 onSort={reset(setSort)}
                 counts={counts}
               />
-              <div className="flex justify-end"><Button variant="outline" size="sm" onClick={() => { setGrouped((value) => !value); setGroupDetail(null); }}>{grouped ? "ดูแยกรายบิล" : "ดูรวมลูกค้าหลัก"}</Button></div>
-              {grouped ? <GroupedBillList rows={filtered} filtered={status !== "all" || query.trim() !== ""} onSelectGroup={setGroupDetail} /> : <BillList rows={visible} total={total} page={currentPage} onPage={setPage} onOpen={setOpenId} selectedId={panelView?.bill.id ?? null} filtered={status !== "all" || query.trim() !== ""} />}
+              <GroupedBillList rows={filtered} filtered={status !== "all" || query.trim() !== ""} onSelectGroup={setGroupDetail} onSelectBill={(billId) => { setGroupDetail(null); setOpenId(billId); }} />
               </div>
               <aside aria-label="รายละเอียดบิล" className="sticky top-[72px] hidden h-[calc(100vh-88px)] min-h-0 overscroll-contain overflow-y-auto rounded-xl border border-slate-200 bg-white xl:block">
-                {grouped && groupDetail ? <><div className="flex gap-2 px-4"><GroupedBillReceiveButton rows={groupDetail} />{(() => { const prize = groupDetail.reduce((sum, row) => sum + row.bill.prize, 0); if (prize <= 0) return null; const query = new URLSearchParams({ payPrize: "1", collectorId: groupDetail[0].bill.collectorId, amount: String(prize), lottery: groupDetail[0].bill.lottery }); return <Link href={`/payments?${query.toString()}`} className="inline-flex h-9 items-center rounded-md bg-rose-600 px-3 text-sm font-medium text-white hover:bg-rose-700">จ่ายเงินรางวัล</Link>; })()}</div><GroupedBillDiscountEditor key={groupDetail.map((row) => row.bill.id).join("|")} rows={groupDetail} discountConfig={discountConfig} onSaved={() => { setGroupDetail(null); setNonce((n) => n + 1); }} /><WinningBillsSummary rows={groupDetail} /><div className="mx-4 mb-0 flex items-center justify-between border-b border-slate-100 pb-3 text-sm"><span className="font-medium text-slate-600">ยอดจ่าย</span><span className="font-semibold text-emerald-700">{groupDetail.reduce((sum, row) => sum + row.bill.prize, 0).toLocaleString("th-TH")} บาท</span></div><GroupedBillDetail rows={groupDetail} runDiscountPercent={discountConfig.defaults.run} /></> : panelView ? <BillDetailPanel key={panelView.bill.id} view={panelView} onSaved={() => setNonce((n) => n + 1)} /> : (
+                {groupDetail ? <><div className="flex gap-2 px-4"><GroupedBillReceiveButton rows={groupDetail} />{(() => { const prize = groupDetail.reduce((sum, row) => sum + row.bill.prize, 0); if (prize <= 0) return null; const query = new URLSearchParams({ payPrize: "1", collectorId: groupDetail[0].bill.collectorId, amount: String(prize), lottery: groupDetail[0].bill.lottery }); return <Link href={`/payments?${query.toString()}`} className="inline-flex h-9 items-center rounded-md bg-rose-600 px-3 text-sm font-medium text-white hover:bg-rose-700">จ่ายเงินรางวัล</Link>; })()}</div><GroupedBillDiscountEditor key={groupDetail.map((row) => row.bill.id).join("|")} rows={groupDetail} discountConfig={discountConfig} onSaved={() => { setGroupDetail(null); setNonce((n) => n + 1); }} /><WinningBillsSummary rows={groupDetail} /><div className="mx-4 mb-0 flex items-center justify-between border-b border-slate-100 pb-3 text-sm"><span className="font-medium text-slate-600">ยอดจ่าย</span><span className="font-semibold text-emerald-700">{groupDetail.reduce((sum, row) => sum + row.bill.prize, 0).toLocaleString("th-TH")} บาท</span></div><GroupedBillDetail rows={groupDetail} runDiscountPercent={discountConfig.defaults.run} /></> : panelView ? <BillDetailPanel key={panelView.bill.id} view={panelView} onSaved={() => setNonce((n) => n + 1)} /> : (
                   <p className="p-8 text-center text-sm text-slate-500">{all ? "เลือกบิลเพื่อดูรายละเอียด" : "กำลังโหลด..."}</p>
                 )}
               </aside>

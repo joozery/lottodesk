@@ -44,6 +44,8 @@ const lineSchema = new Schema({
   type: { type: String, enum: BET_TYPES, required: true },
   number: { type: String, required: true },
   amount: { type: Number, required: true, min: 0 },
+  todSide: { type: String, enum: ["top", "bottom"] },
+  useLimitedRate: { type: Boolean },
 }, { _id: false });
 export const Bill = defineModel("Bill", new Schema({
   _id: id(),

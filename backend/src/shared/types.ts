@@ -32,6 +32,8 @@ export interface BetLine {
   type: BetType;
   number: string;
   amount: number;
+  todSide?: "top" | "bottom";
+  useLimitedRate?: boolean;
 }
 
 /** อัตราจ่าย (จ่ายกี่เท่าของยอดแทง) ของแต่ละประเภทการแทง */

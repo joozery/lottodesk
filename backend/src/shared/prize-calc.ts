@@ -57,7 +57,10 @@ const sortDigits = (s: string) => Array.from(s).sort().join("");
 function isWin(line: BetLine, p: PayoutNumbers): boolean {
   switch (line.type) {
     case "top3": return line.number === p.top3;
-    case "tod3": return sortDigits(line.number) === sortDigits(p.top3);
+    case "tod3": {
+      const targets = line.todSide === "bottom" ? p.bottom3 : [p.top3];
+      return targets.some((target) => sortDigits(line.number) === sortDigits(target));
+    }
     case "bottom3": return p.bottom3.includes(line.number);
     case "top2": return line.number === p.top2;
     case "bottom2": return line.number === p.bottom2;

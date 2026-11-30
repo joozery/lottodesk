@@ -51,8 +51,23 @@ export function LayoffPage() {
 
   const rows = useMemo(() => {
     const q = search.trim();
-    return (exposure?.rows ?? []).filter((r) => (typeFilter === "all" || r.type === typeFilter) && (!q || r.number.includes(q)) && (!onlyOver || r.over > 0 || r.excess > 0));
+    const baseRows = exposure?.rows ?? [];
+    const shouldShowAllNumbers = typeFilter !== "all";
+    const sourceRows = shouldShowAllNumbers && exposure
+      ? (() => {
+          const existing = new Map(baseRows.filter((row) => row.type === typeFilter).map((row) => [row.number, row]));
+          const limit = exposure.limits[typeFilter as BetType] ?? null;
+          const digitCount = typeFilter === "runTop" || typeFilter === "runBottom" ? 1 : typeFilter === "top2" || typeFilter === "bottom2" ? 2 : 3;
+          const totalNumbers = 10 ** digitCount;
+          return Array.from({ length: totalNumbers }, (_, index) => {
+            const number = String(index).padStart(digitCount, "0");
+            return existing.get(number) ?? { type: typeFilter as BetType, number, total: 0, limit, over: 0, laidOff: 0, retained: 0, excess: 0 };
+          });
+        })()
+      : baseRows;
+    return sourceRows.filter((r) => (typeFilter === "all" || r.type === typeFilter) && (!q || r.number.includes(q)) && (!onlyOver || r.excess > 0));
   }, [exposure, search, typeFilter, onlyOver]);
+  const maxRows = typeFilter === "all" ? MAX_ROWS : typeFilter === "runTop" || typeFilter === "runBottom" ? 10 : typeFilter === "top2" || typeFilter === "bottom2" ? 100 : 1000;
   const sortedRows = useMemo(() => [...rows].sort((a, b) => {
     const av = sortKey === "type" ? BET_LABEL[a.type] : sortKey === "number" ? a.number : a[sortKey];
     const bv = sortKey === "type" ? BET_LABEL[b.type] : sortKey === "number" ? b.number : b[sortKey];
@@ -143,7 +158,7 @@ export function LayoffPage() {
                   <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
                   <Input value={search} onChange={(e) => setSearch(e.target.value.replace(/\D/g, ""))} placeholder="ค้นหาเลข" inputMode="numeric" aria-label="ค้นหาเลข" className="w-36 pl-8" />
                 </div>
-                <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as BetType | "all")}>
+                <Select value={typeFilter} onValueChange={(v) => { const next = v as BetType | "all"; setTypeFilter(next); setSortKey(next === "all" ? "excess" : "number"); setSortDir(next === "all" ? "desc" : "asc"); }}>
                   <SelectTrigger className="w-36" aria-label="ประเภท" />
                   <SelectContent><SelectItem value="all">ทุกประเภท</SelectItem>{TYPE_OPTIONS.map((t) => <SelectItem key={t} value={t}>{BET_LABEL[t]}</SelectItem>)}</SelectContent>
                 </Select>
@@ -167,13 +182,13 @@ export function LayoffPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {sortedRows.slice(0, MAX_ROWS).map((r) => {
+                      {sortedRows.slice(0, maxRows).map((r) => {
                         const v = amounts[rowKey(r)] ?? "";
                         const bad = v.trim() !== "" && !(Number(v) > 0 && Number(v) <= r.retained);
                         const limited = limitedSet.has(r.number);
-                        const over = r.excess > 0;
+                        const over = r.over > 0;
                         return (
-                          <tr key={rowKey(r)} className={`border-b border-slate-100 ${limited ? "bg-violet-50" : over ? "bg-orange-50/60" : ""}`}>
+                          <tr key={rowKey(r)} className={`border-b border-slate-100 ${over ? "bg-orange-50/60" : limited ? "bg-violet-50" : ""}`}>
                             <td className="px-3 py-1.5 text-slate-600">{BET_LABEL[r.type]}</td>
                             <td className="px-3 py-1.5 text-center text-base font-bold tabular-nums text-slate-900">{r.number}{limited && over && <span className="ml-1.5 rounded bg-violet-200 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-violet-800">เกินวงเงิน</span>}</td>
                             <td className="px-3 py-1.5 text-right tabular-nums">{formatNumber(r.total)}</td>
@@ -192,7 +207,7 @@ export function LayoffPage() {
                       })}
                     </tbody>
                   </table>
-                  {rows.length > MAX_ROWS && <p className="mt-2 text-center text-xs text-slate-500">แสดง {formatNumber(MAX_ROWS)} จาก {formatNumber(rows.length)} เลข — ค้นหาหรือกรองเพื่อดูเลขอื่น</p>}
+                  {rows.length > maxRows && <p className="mt-2 text-center text-xs text-slate-500">แสดง {formatNumber(maxRows)} จาก {formatNumber(rows.length)} เลข — ค้นหาหรือกรองเพื่อดูเลขอื่น</p>}
                 </div>
               )}
             </section>

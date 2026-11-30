@@ -6,8 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { copyText, downloadBlob, lineTextShareUrl, printImage } from "@/lib/bill-image";
 import { formatNumber } from "@/lib/format";
-import { layoffText, renderLayoffImage, shareLayoffImage } from "@/lib/layoff-image";
-import { BET_LABEL } from "@/lib/prize-calc";
+import { groupLayoffLines, layoffText, renderLayoffImage, shareLayoffImage } from "@/lib/layoff-image";
 import type { LayoffSheet, Period } from "@/lib/types";
 
 /** แผ่นตีออก: ดูรายการ + แชร์ LINE / ดาวน์โหลดภาพ / พิมพ์ / คัดลอกข้อความ */
@@ -40,7 +39,7 @@ export function LayoffSheetDialog({ sheet, period, onClose }: { sheet: LayoffShe
     }
   }
 
-  const lines = sheet ? [...sheet.lines].sort((a, b) => a.type.localeCompare(b.type) || a.number.localeCompare(b.number)) : [];
+  const lines = sheet ? groupLayoffLines(sheet.lines) : [];
   return (
     <Dialog open={sheet !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
@@ -50,12 +49,13 @@ export function LayoffSheetDialog({ sheet, period, onClose }: { sheet: LayoffShe
             <DialogDescription>ตีออกให้ {sheet.target || "-"} · {formatNumber(sheet.lines.length)} รายการ · รวม {formatNumber(sheet.total)} บาท{sheet.note ? ` · ${sheet.note}` : ""}</DialogDescription>
             <div className="mt-3 max-h-64 overflow-y-auto rounded-lg border border-slate-200">
               <table className="w-full text-sm">
-                <tbody>
+                <thead><tr className="bg-slate-50 text-xs text-slate-500"><th className="px-3 py-1.5 text-left">เลข</th><th className="px-3 py-1.5 text-right">บน</th><th className="px-3 py-1.5 text-right">โต๊ด</th><th className="px-3 py-1.5 text-right">ล่าง</th></tr></thead><tbody>
                   {lines.map((l) => (
-                    <tr key={`${l.type}:${l.number}`} className="border-b border-slate-100 last:border-0">
-                      <td className="px-3 py-1.5 text-slate-600">{BET_LABEL[l.type]}</td>
-                      <td className="px-3 py-1.5 text-center font-bold tabular-nums">{l.number}</td>
-                      <td className="px-3 py-1.5 text-right tabular-nums">{formatNumber(l.amount)}</td>
+                    <tr key={l.number} className="border-b border-slate-100 last:border-0">
+                      <td className="px-3 py-1.5 font-bold tabular-nums">{l.number}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{l.top ? formatNumber(l.top) : "-"}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{l.tod ? formatNumber(l.tod) : "-"}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{l.bottom ? formatNumber(l.bottom) : "-"}</td>
                     </tr>
                   ))}
                 </tbody>

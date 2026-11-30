@@ -6,9 +6,9 @@ import { useState } from "react";
 import { LotteryFlag } from "@/components/dealers/lottery-flag";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useRemote } from "@/hooks/use-remote";
-import { paymentStatusOf, resultOf, type BillView } from "@/lib/bills";
+import { paymentStatusOf, ratesForLine, resultOf, type BillView } from "@/lib/bills";
 import { formatDate, formatDateTimeFull, formatNumber, lotteryLabel } from "@/lib/format";
-import { BET_LABEL, RATES, linePrize } from "@/lib/prize-calc";
+import { BET_LABEL, linePrize } from "@/lib/prize-calc";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { fetchPrizeResult } from "@/services/results-service";
@@ -16,7 +16,8 @@ import { PaymentBadge } from "./bill-badges";
 import { BillShareActions } from "./bill-share-actions";
 import { BillEditDialog } from "./bill-edit-dialog";
 
-const baht = (n: number) => `฿${formatNumber(n)}`;
+const formatMoney = (n: number) => formatNumber(Math.round(n));
+const baht = (n: number) => `฿${formatMoney(n)}`;
 
 const PAYMENT_BOX = {
   paid: "bg-emerald-50 text-emerald-800",
@@ -29,8 +30,7 @@ export function BillDetailPanel({ view, onClose, onSaved }: { view: BillView; on
   const [editOpen, setEditOpen] = useState(false);
   const { bill, period } = view;
   const prize = useRemote(`bill-prize-${bill.periodId}`, () => fetchPrizeResult(bill.periodId));
-  const rates = bill.rates ?? RATES;
-  const rateForLine = (number: string, type: keyof typeof rates) => ({ ...rates, ...(bill.rateOverrides?.[number] ?? {}) })[type];
+  const rateForLine = (line: BillView["bill"]["lines"][number]) => ratesForLine(bill, line)[line.type];
   const confirmed = resultOf(view) !== "pending";
   const status = paymentStatusOf(bill);
   const paid = bill.amount - bill.outstanding;
@@ -38,7 +38,7 @@ export function BillDetailPanel({ view, onClose, onSaved }: { view: BillView; on
   const numberGross = bill.lines.filter((line) => line.type !== "runTop" && line.type !== "runBottom").reduce((sum, line) => sum + line.amount, 0);
   const runGross = bill.lines.filter((line) => line.type === "runTop" || line.type === "runBottom").reduce((sum, line) => sum + line.amount, 0);
   const numberPercent = bill.specialNumberDiscountPercent ?? bill.discountPercent ?? 0;
-  const runPercent = 8;
+  const runPercent = bill.specialRunDiscountPercent ?? 8;
   const numberDiscountAmount = Math.round(numberGross * numberPercent) / 100;
   const runDiscountAmount = Math.round(runGross * runPercent) / 100;
 
@@ -77,18 +77,18 @@ export function BillDetailPanel({ view, onClose, onSaved }: { view: BillView; on
         {confirmed && prize.loading && <Skeleton className="m-3 h-16" />}
         <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
           {bill.lines.map((line, i) => {
-            const lineRates = { ...rates, ...(bill.rateOverrides?.[line.number] ?? {}) };
+            const lineRates = ratesForLine(bill, line);
             const win = confirmed && prize.data ? linePrize(line, bill.lottery, prize.data, lineRates) : 0;
             return (
               <li key={i} className={cn("grid grid-cols-[1.3fr_1fr_1fr] items-center px-3.5 py-2 text-sm", win > 0 && "bg-emerald-50/70")}>
                 <span className="text-slate-800">
                   {BET_LABEL[line.type]}
-                  <span className="block text-[11px] text-slate-400">× {rateForLine(line.number, line.type)}</span>
+                  <span className="block text-[11px] text-slate-400">× {rateForLine(line)}</span>
                 </span>
                 <span className="text-center font-mono text-base font-bold tracking-wider text-slate-900">{line.number}</span>
                 <span className="text-right tabular-nums text-slate-900">
                   {baht(line.amount)}
-                  {win > 0 && <span className="block text-xs font-semibold text-emerald-600">ถูก +{formatNumber(win)}</span>}
+                  {win > 0 && <span className="block text-xs font-semibold text-emerald-600">ถูก +{formatMoney(win)}</span>}
                 </span>
               </li>
             );

@@ -1,4 +1,5 @@
-import type { Bill, Dealer, Period } from "./types";
+import { RATES } from "./prize-calc";
+import type { BetLine, Bill, Dealer, Period, Rates } from "./types";
 
 export interface BillView {
   bill: Bill;
@@ -18,6 +19,12 @@ export function describeBill(bill: Bill, dealers: readonly Dealer[], period: Per
     dealer: dealer?.name ?? "-",
     period,
   };
+}
+
+/** Resolve the payout rates for one line while keeping old bills compatible. */
+export function ratesForLine(bill: Pick<Bill, "rates" | "rateOverrides">, line: BetLine): Rates {
+  const rates = bill.rates ?? RATES;
+  return line.useLimitedRate === false ? rates : { ...rates, ...(bill.rateOverrides?.[line.number] ?? {}) };
 }
 
 export type BillResult = "pending" | "won" | "lost";

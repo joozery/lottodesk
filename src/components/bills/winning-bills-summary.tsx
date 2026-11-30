@@ -4,9 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Download } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { formatNumber } from "@/lib/format";
-import type { BillView } from "@/lib/bills";
+import { ratesForLine, type BillView } from "@/lib/bills";
 import type { PrizeResult } from "@/lib/prize";
-import { BET_LABEL, linePrize, RATES } from "@/lib/prize-calc";
+import { BET_LABEL, linePrize } from "@/lib/prize-calc";
 import { downloadBlob } from "@/lib/bill-image";
 import { fetchPrizeResult } from "@/services/results-service";
 
@@ -46,7 +46,7 @@ export function WinningBillsSummary({ rows }: { rows: BillView[] | null }) {
     const result = results[bill.bill.periodId];
     if (!result) return [];
     const winners = bill.bill.lines.flatMap((line) => {
-      const rates = { ...RATES, ...(bill.bill.rates ?? {}), ...(bill.bill.rateOverrides?.[line.number] ?? {}) };
+      const rates = ratesForLine(bill.bill, line);
       const payout = linePrize(line, bill.bill.lottery, result, rates);
       return payout > 0 ? [{ label: BET_LABEL[line.type], number: line.number, stake: line.amount, payout }] : [];
     });

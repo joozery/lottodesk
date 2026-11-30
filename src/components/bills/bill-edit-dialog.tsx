@@ -9,14 +9,14 @@ import { updateBillLines } from "@/services/dealers-service";
 
 const digits: Record<BetLine["type"], number> = { top3: 3, tod3: 3, bottom3: 3, top2: 2, bottom2: 2, runTop: 1, runBottom: 1 };
 type Field = "top" | "tod" | "bottom";
-type EditRow = { number: string; fields: Partial<Record<Field, { index: number; type: BetLine["type"]; amount: number }>> };
+type EditRow = { number: string; fields: Partial<Record<Field, { index: number; type: BetLine["type"]; amount: number; todSide?: "top" | "bottom" }>> };
 
 function rowsFromLines(lines: BetLine[]): EditRow[] {
   const rows = new Map<string, EditRow>();
   for (const [index, line] of lines.entries()) {
     const row = rows.get(line.number) ?? { number: line.number, fields: {} };
     const field: Field = line.type === "tod3" ? "tod" : line.type === "bottom3" || line.type === "bottom2" || line.type === "runBottom" ? "bottom" : "top";
-    row.fields[field] = { index, type: line.type, amount: line.amount };
+    row.fields[field] = { index, type: line.type, amount: line.amount, todSide: line.todSide };
     rows.set(line.number, row);
   }
   return [...rows.values()];

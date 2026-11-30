@@ -32,6 +32,10 @@ export interface BetLine {
   type: BetType;
   number: string;
   amount: number;
+  /** For tod3: omit/top = compare with 3-digit top result; bottom = compare with last3 results. */
+  todSide?: "top" | "bottom";
+  /** true = use the period's limited-number rate; false = use the normal rate */
+  useLimitedRate?: boolean;
 }
 
 /** อัตราจ่าย (จ่ายกี่เท่าของยอดแทง) ของแต่ละประเภทการแทง */
