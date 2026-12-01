@@ -18,7 +18,7 @@ import { DEFAULT_DISCOUNT_CONFIG, discountForLinesAtAggregate, discountPercentsF
 import { formatDate, formatNumber } from "@/lib/format";
 import type { BetLine, Lottery, Period } from "@/lib/types";
 import { fetchDiscountTier } from "@/services/risk-service";
-import { autoSaveBill, createCollector, fetchDealers, fetchLedger, fetchPeriods } from "@/services/dealers-service";
+import { autoSaveBill, createCollector, deleteBill, fetchDealers, fetchLedger, fetchPeriods } from "@/services/dealers-service";
 
 type EntryType = "2" | "3" | "run";
 type EntryRow = { id: string; number: string; type: EntryType; top: number; tod: number; bottom: number; todSide?: "top" | "bottom"; useLimitedRate?: boolean };
@@ -237,7 +237,7 @@ export function EntryPage() {
   const [periodChoice, setPeriodChoice] = useState<string | null>(null);
   const [, setDealerChoice] = useState("");
   const [collectorChoice, setCollectorChoice] = useState("");
-  const [sheet, setSheet] = useState(1);
+  const [sheet, setSheet] = useState(0);
   const [autoText, setAutoText] = useState("");
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
@@ -297,6 +297,7 @@ export function EntryPage() {
   const prefix = [lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? ""].join("|");
   const key = sheetKey(lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? "", sheet);
   const rows = sheets[key] ?? EMPTY_ROWS;
+
 
   useEffect(() => {
     if (!rows.length) return;
@@ -397,16 +398,23 @@ export function EntryPage() {
   for (const row of allRows) draftByNumber.set(row.number, (draftByNumber.get(row.number) ?? 0) + rowTotal(row));
   const exceededNumbers = new Set([...draftByNumber.keys()].filter((value) => limitedAmounts[value] !== undefined && (purchasedByNumber.get(value) ?? 0) + (draftByNumber.get(value) ?? 0) > limitedAmounts[value]));
   const excessByNumber = (value: string) => Math.max(0, Math.round(((purchasedByNumber.get(value) ?? 0) + (draftByNumber.get(value) ?? 0) - (limitedAmounts[value] ?? 0)) * 100) / 100);
-  const sheetNumbers = Array.from(new Set([1, sheet, ...collectorBills.map((bill) => bill.sheet), ...Object.entries(sheets).filter(([k, value]) => k.startsWith(`${prefix}|`) && value.length > 0).map(([k]) => Number(k.split("|").at(-1)))]))
+  const sheetNumbers = Array.from(new Set([1, sheet, ...collectorBills.map((bill) => bill.sheet), ...Object.entries(sheets).filter(([k]) => k.startsWith(`${prefix}|`)).map(([k]) => Number(k.split("|").at(-1)))]))
     .filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
 
   function addSheet() {
-    if (!rows.length) {
+    if (!rows.length && sheet !== 0) {
       setNotice("กรุณาเพิ่มรายการในแผ่นปัจจุบันก่อนเพิ่มแผ่นใหม่");
       numberRef.current?.focus();
       return;
     }
-    const next = Math.max(1, ...sheetNumbers) + 1;
+    const usedSheets = new Set(sheetNumbers);
+    const lastSheet = Math.max(...sheetNumbers, 1);
+    const lastSheetKey = sheetKey(lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? "", lastSheet);
+    const lastBill = collectorBills.find((bill) => bill.sheet === lastSheet);
+    const lastHasData = Boolean(sheets[lastSheetKey]?.length || lastBill?.lines.length);
+    let next = 1;
+    if (sheet === 0 && !lastHasData) next = lastSheet;
+    else while (usedSheets.has(next)) next += 1;
     const nextKey = sheetKey(lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? "", next);
     const nextSheets = { ...sheets, [nextKey]: sheets[nextKey] ?? [] };
     setSheets((current) => ({ ...current, [nextKey]: current[nextKey] ?? [] }));
@@ -423,6 +431,25 @@ export function EntryPage() {
       numberRef.current?.focus();
       numberRef.current?.select();
     });
+  }
+
+  async function removeSheet() {
+    if (!collector || !period) return;
+    const bill = collectorBills.find((item) => item.sheet === sheet);
+    if (!window.confirm(`ล้างข้อมูลแผ่นที่ ${sheet} ใช่หรือไม่? รายการในแผ่นนี้จะถูกลบทั้งหมด แต่หมายเลขแผ่นจะยังอยู่`)) return;
+    if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
+    try {
+      if (bill) await deleteBill(bill.id);
+      const nextSheets = { ...sheets };
+      nextSheets[key] = [];
+      setSheets(nextSheets);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSheets));
+      clearEntry(true);
+      setNonce((value) => value + 1);
+      setNotice(`ล้างข้อมูลแผ่นที่ ${sheet} แล้ว`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "ล้างข้อมูลแผ่นไม่สำเร็จ");
+    }
   }
 
   useEffect(() => {
@@ -621,7 +648,7 @@ export function EntryPage() {
     try {
       const updated = await createCollector(dealer.id, name);
       const created = updated.collectors.at(-1);
-      if (created) { setCollectorChoice(created.id); setPaidInput(""); setSheet(1); }
+      if (created) { setCollectorChoice(created.id); setPaidInput(""); setSheet(0); }
       setNewCollector("");
       setAddingCollector(false);
       setNonce((n) => n + 1);
@@ -697,19 +724,29 @@ export function EntryPage() {
           </div>
         </div>
 
-        {dealersRemote.error || periodsRemote.error ? <ErrorState onRetry={() => setNonce((n) => n + 1)}>โหลดข้อมูลคีย์โพยไม่สำเร็จ</ErrorState> : !dealer || !period ? <Skeleton className="h-[660px] rounded-xl" /> : !collector ? (
-          <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-bold text-[#102356]">เพิ่มลูกค้าหลักของ {dealer.name}</h2><p className="mt-1 text-sm text-slate-500">ยังไม่มีลูกค้าหลักในเจ้ามือนี้</p><form onSubmit={(e) => { void addCollector(e); }} className="mt-3 flex max-w-md gap-2"><Input value={newCollector} onChange={(e) => setNewCollector(e.target.value)} placeholder="ชื่อลูกค้าหลัก" aria-label="ชื่อลูกค้าหลักใหม่" /><Button type="submit">เพิ่ม</Button></form></section>
+        {dealersRemote.error || periodsRemote.error ? <ErrorState onRetry={() => setNonce((n) => n + 1)}>โหลดข้อมูลคีย์โพยไม่สำเร็จ</ErrorState> : !dealer || !period ? <Skeleton className="h-[660px] rounded-xl" /> : !collector || sheet === 0 ? (
+          <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 lg:grid-cols-[200px_120px_minmax(0,1fr)] xl:grid-cols-[200px_120px_minmax(0,1fr)_260px]">
+            <aside className="min-w-0 space-y-3 max-lg:order-1"><section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><h2 className="font-bold text-[#102356]">ลูกค้าหลัก</h2><p className="mt-0.5 text-xs text-slate-500">เลือกลูกค้าที่ต้องการคีย์โพย</p><div className="mt-2 space-y-1 pr-1">{collectorOptions.map(({ collector: c, dealer: d }) => <button key={c.id} type="button" onClick={() => { setCollectorChoice(c.id); setSheet(0); setPaidInput(""); }} className={`w-full rounded-lg border px-3 py-2 text-left text-sm ${c.id === collector?.id ? "border-blue-600 bg-blue-600 font-semibold text-white" : "border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50"}`}><span className="block truncate">{c.name}</span>{dealers.length > 1 && <span className={`block truncate text-[11px] ${c.id === collector?.id ? "text-blue-100" : "text-slate-400"}`}>{d.name}</span>}</button>)}</div></section></aside>
+            <aside className="min-w-0 space-y-3 max-lg:order-2"><section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><h2 className="font-bold text-[#102356]">แผ่นโพย</h2><p className="mt-0.5 text-xs text-slate-500">{collectorChoice ? "เลือกแผ่นโพยเอง" : "เลือกลูกค้าก่อน"}</p>{collectorChoice && <><div className="mt-2.5 flex flex-wrap gap-1.5">{sheetNumbers.map((n) => <button key={n} type="button" onClick={() => setSheet(n)} className="size-8 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50">{n}</button>)}</div><Button type="button" variant="outline" size="sm" className="mt-3 w-full" onClick={addSheet}><Plus className="size-4" /> เพิ่มแผ่น</Button></>}</section></aside>
+            <section className="min-h-[660px] min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm max-lg:order-3" aria-label="พื้นที่คีย์โพยว่าง" />
+            {false && <>
+            <h2 className="font-bold text-[#102356]">เลือกข้อมูลก่อนคีย์โพย</h2>
+            <p className="mt-1 text-sm text-slate-500">เลือกลูกค้า แล้วเลือกแผ่นโพยเอง ข้อมูลจะแสดงหลังจากเลือกครบ</p>
+            {collectorOptions.length > 0 ? <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{collectorOptions.map(({ collector: c, dealer: d }) => <button key={c.id} type="button" onClick={() => { setCollectorChoice(c.id); setSheet(0); setPaidInput(""); }} className={`rounded-lg border px-3 py-2 text-left text-sm ${c.id === collector?.id ? "border-blue-600 bg-blue-50 text-blue-800" : "border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50"}`}><span className="block font-semibold">{c.name}</span>{dealers.length > 1 && <span className="block text-xs text-slate-400">{d.name}</span>}</button>)}</div> : <form onSubmit={(e) => { void addCollector(e); }} className="mt-3 flex max-w-md gap-2"><Input value={newCollector} onChange={(e) => setNewCollector(e.target.value)} placeholder="ชื่อลูกค้าหลัก" aria-label="ชื่อลูกค้าหลักใหม่" /><Button type="submit">เพิ่ม</Button></form>}
+            {collector && <div className="mt-5 border-t border-slate-100 pt-4"><p className="text-sm font-semibold text-[#102356]">เลือกแผ่นโพยของ {collector.name}</p><div className="mt-2 flex flex-wrap gap-2">{sheetNumbers.map((n) => <button key={n} type="button" onClick={() => setSheet(n)} className="size-9 rounded-lg border border-slate-200 text-sm font-semibold text-slate-700 hover:border-blue-400 hover:bg-blue-50">{n}</button>)}</div></div>}
+            </>}
+          </div>
         ) : (
           <>
             <div className="mb-3 grid grid-cols-1 items-end gap-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:grid-cols-2 lg:flex lg:flex-wrap lg:gap-3">
               {false && <label className="hidden min-w-0 flex-1 text-xs font-medium text-slate-500">เจ้ามือ
-                {dealers.length > 1 && <Select value={dealer.id} onValueChange={(id) => { setDealerChoice(id); const next = dealers.find((d) => d.id === id); setCollectorChoice(next?.collectors[0]?.id ?? ""); setSheet(1); setPaidInput(""); }}>
+                {dealers.length > 1 && <Select value={dealer.id} onValueChange={(id) => { setDealerChoice(id); const next = dealers.find((d) => d.id === id); setCollectorChoice(next?.collectors[0]?.id ?? ""); setSheet(0); setPaidInput(""); }}>
                   <SelectTrigger className="mt-1" aria-label="เจ้ามือ" />
                   <SelectContent>{dealers.map((d) => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}</SelectContent>
                 </Select>}
               </label>}
               <label className="hidden min-w-0 flex-1 text-xs font-medium text-slate-500">ลูกค้าหลัก / ผู้ส่งโพย
-                <Select value={collector.id} onValueChange={(id) => { setCollectorChoice(id); setSheet(1); setPaidInput(""); }}>
+                <Select value={collector.id} onValueChange={(id) => { setCollectorChoice(id); setSheet(0); setPaidInput(""); }}>
                   <SelectTrigger className="mt-1" aria-label="ผู้ส่งโพย" />
                   <SelectContent>{collectorOptions.map(({ collector: c }) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
                 </Select>
@@ -736,7 +773,7 @@ export function EntryPage() {
                   <div className="mt-2 space-y-1 pr-1">
                     {collectorOptions.map(({ collector: c, dealer: d }) => (
                       <div key={c.id} className="flex items-center gap-1">
-                        <button type="button" onClick={() => { setCollectorChoice(c.id); setSheet(1); setPaidInput(""); }} className={`min-w-0 flex-1 rounded-lg border px-3 py-2 text-left text-sm transition ${c.id === collector.id ? "border-blue-600 bg-blue-600 font-semibold text-white" : "border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50"}`}><span className="block truncate">{c.name}</span>{dealers.length > 1 && <span className={`block truncate text-[11px] ${c.id === collector.id ? "text-blue-100" : "text-slate-400"}`}>{d.name}</span>}</button>
+                        <button type="button" onClick={() => { setCollectorChoice(c.id); setSheet(0); setPaidInput(""); }} className={`min-w-0 flex-1 rounded-lg border px-3 py-2 text-left text-sm transition ${c.id === collector.id ? "border-blue-600 bg-blue-600 font-semibold text-white" : "border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50"}`}><span className="block truncate">{c.name}</span>{dealers.length > 1 && <span className={`block truncate text-[11px] ${c.id === collector.id ? "text-blue-100" : "text-slate-400"}`}>{d.name}</span>}</button>
                         {c.id === collector.id && <button type="button" onClick={() => setEditCollectorOpen(true)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-blue-600" aria-label={`แก้ไขชื่อลูกค้า ${c.name}`}><Pencil className="size-4" /></button>}
                       </div>
                     ))}
@@ -753,30 +790,41 @@ export function EntryPage() {
               </aside>
 
               <div className="min-w-0 flex flex-col gap-3 max-lg:order-3">
-                <section className="order-2 sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-20 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur lg:bottom-3 sm:p-3.5">
-                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-bold text-[#102356]">3. คีย์เลข</h2><span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">ระบบเลือกอัตโนมัติ: {entryType === "run" ? "วิ่ง" : `${entryType} ตัว`}</span></div>
-                  <div className="mb-3 rounded-lg border border-blue-100 bg-blue-50/60 p-2.5">
-                    <div className="mb-2 flex flex-wrap items-center gap-2">
-                      <input ref={imageRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(event) => void readImage(event.target.files?.[0])} />
-                      <Button type="button" variant="outline" size="sm" onClick={() => imageRef.current?.click()} disabled={!open || ocrBusy}><Upload className="size-4" /> {ocrBusy ? "กำลังอ่านรูป…" : "อ่านจากรูปภาพ"}</Button>
-                      <span className="text-[11px] text-slate-500">ถ่ายรูปหรือเลือกรูปโพยได้ · ตรวจผลก่อนบันทึก</span>
-                    </div>
-                    {imagePreviewUrl && <div className="mb-2 flex items-start gap-2 rounded-lg border border-blue-100 bg-white p-2"><Image src={imagePreviewUrl} alt="ตัวอย่างรูปโพยที่เลือก" width={160} height={112} unoptimized className="max-h-28 w-40 rounded object-contain" /><button type="button" onClick={() => setImagePreviewUrl(null)} className="text-xs text-slate-500 underline">ล้างรูป</button></div>}
-                    <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold text-blue-900">วางข้อความหลายบรรทัดแล้วแปลงอัตโนมัติ</p><span className="text-[11px] text-blue-700">เช่น บน → 7350 หรือ 524 30x30</span></div>
-                    <div className="mt-2 flex flex-col gap-2 sm:flex-row"><textarea value={autoText} onChange={(event) => setAutoText(event.target.value)} placeholder={'บน\n7350\nล่าง\n4350'} aria-label="ข้อความคีย์โพยอัตโนมัติ" className="min-h-20 min-w-0 flex-1 resize-y rounded-lg border border-blue-200 bg-white px-3 py-2 font-mono text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600" /><Button type="button" size="sm" onClick={applyAutoEntry} disabled={!open || !autoText.trim()} className="sm:self-end">แปลงลงตาราง</Button></div>
-                  </div>
-                  <form onSubmit={addEntry} onKeyDown={(e) => { if (handleShortcut(e.key)) e.preventDefault(); if (e.key === "Escape") { e.preventDefault(); clearEntry(); } }} className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(80px,1.2fr)_repeat(3,minmax(65px,0.8fr))_auto]">
+                <section className="order-2 sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-20 rounded-xl border border-slate-300 bg-slate-100 p-3 text-slate-900 shadow-sm backdrop-blur lg:bottom-3 sm:p-3.5">
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-bold text-[#102356]">3. คีย์เลข</h2><span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-700 shadow-sm">ระบบเลือกอัตโนมัติ: {entryType === "run" ? "วิ่ง" : `${entryType} ตัว`}</span></div>
+                  <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
+                    <p className="mb-2 text-xs font-semibold text-slate-700">คีย์เลขและยอดเงิน</p>
+                    <form onSubmit={addEntry} onKeyDown={(e) => { if (handleShortcut(e.key)) e.preventDefault(); if (e.key === "Escape") { e.preventDefault(); clearEntry(); } }} className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(80px,1.2fr)_repeat(3,minmax(65px,0.8fr))_auto]">
                     <label className="text-xs font-medium text-slate-600">เลข<Input ref={numberRef} value={number} onChange={(e) => { const value = e.target.value.replace(/\D/g, "").slice(0, 3); setNumber(value); setEntryType(entryTypeForNumber(value)); setUseLimitedRate(limitedSet.has(value)); }} onKeyDown={(e) => moveOnEnter(e, topRef)} maxLength={3} inputMode="numeric" autoComplete="off" className={`mt-1 h-9 font-mono text-lg ${numberTone(entryType)}`} aria-label="เลข" /></label>
-                    <label className="text-xs font-medium text-slate-600">บน<Input ref={topRef} value={top} onChange={(e) => setTop(e.target.value)} onFocus={selectAmountOnFocus} onKeyDown={(e) => moveOnEnter(e, entryType === "3" ? todRef : bottomRef)} type="number" min="0" inputMode="numeric" className="mt-1" aria-label="บน" /></label>
-                    <label className="text-xs font-medium text-slate-600">โต๊ด<Input ref={todRef} value={tod} onChange={(e) => setTod(e.target.value)} onFocus={selectAmountOnFocus} onKeyDown={(e) => moveOnEnter(e, bottomRef)} type="number" min="0" inputMode="numeric" disabled={entryType !== "3"} className="mt-1" aria-label="โต๊ด" /></label>
-                    <label className="text-xs font-medium text-slate-600">ล่าง<Input ref={bottomRef} value={bottom} onChange={(e) => setBottom(e.target.value)} onFocus={selectAmountOnFocus} type="number" min="0" inputMode="numeric" className="mt-1" aria-label="ล่าง" /></label>
+                    <label className="text-xs font-semibold text-violet-700">บน<Input ref={topRef} value={top} onChange={(e) => setTop(e.target.value)} onFocus={selectAmountOnFocus} onKeyDown={(e) => moveOnEnter(e, entryType === "3" ? todRef : bottomRef)} type="number" min="0" inputMode="numeric" className="mt-1 border-violet-300 bg-violet-50 text-violet-900 focus-visible:ring-violet-500" aria-label="บน" /></label>
+                    <label className="text-xs font-semibold text-blue-700">โต๊ด<Input ref={todRef} value={tod} onChange={(e) => setTod(e.target.value)} onFocus={selectAmountOnFocus} onKeyDown={(e) => moveOnEnter(e, bottomRef)} type="number" min="0" inputMode="numeric" disabled={entryType !== "3"} className="mt-1 border-blue-300 bg-blue-50 text-blue-900 focus-visible:ring-blue-500" aria-label="โต๊ด" /></label>
+                    <label className="text-xs font-semibold text-orange-700">ล่าง<Input ref={bottomRef} value={bottom} onChange={(e) => setBottom(e.target.value)} onFocus={selectAmountOnFocus} type="number" min="0" inputMode="numeric" className="mt-1 border-orange-300 bg-orange-50 text-orange-900 focus-visible:ring-orange-500" aria-label="ล่าง" /></label>
                     <Button type="submit" disabled={!open} className="col-span-2 sm:col-span-1"><Plus className="size-4" /> {editingId ? "อัปเดตรายการ" : "เพิ่มรายการ"}</Button>
-                  </form>
+                    </form>
+                  </div>
                   {limitedSet.has(number) && <div className={`mt-2 inline-flex items-center gap-2 text-xs font-medium ${useLimitedRate ? "text-red-700" : "text-slate-500"}`}><Switch checked={useLimitedRate} onCheckedChange={setUseLimitedRate} aria-label="ใช้อัตราเลขอั้น" className="data-[state=checked]:bg-red-600" /> {useLimitedRate ? "อัตราอั้น" : "จ่ายเต็ม"} <span className="font-normal text-slate-500">(เปิดอัตโนมัติ)</span></div>}
                   <div className="mt-2.5 flex flex-wrap items-center gap-4 text-xs text-slate-600"><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={reverse} onChange={(e) => setReverse(e.target.checked)} className="accent-blue-600" /> กลับเลข <span className="text-slate-400">(F9)</span></label><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={lockAmount} onChange={(e) => setLockAmount(e.target.checked)} className="accent-blue-600" /> ล็อกยอดเงิน <span className="text-slate-400">(F8)</span></label><span className="ml-auto text-slate-400">Enter เพิ่มรายการ · Tab ช่องถัดไป · Esc ล้างช่อง</span></div>
                 </section>
+                <section className="order-3 rounded-xl border border-blue-300 bg-blue-100 p-3">
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <input ref={imageRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(event) => void readImage(event.target.files?.[0])} />
+                    <Button type="button" variant="outline" size="sm" onClick={() => imageRef.current?.click()} disabled={!open || ocrBusy}><Upload className="size-4" /> {ocrBusy ? "กำลังอ่านรูป…" : "อ่านจากรูปภาพ"}</Button>
+                  </div>
+                  {imagePreviewUrl && <div className="mb-2 flex items-start gap-2 rounded-lg border border-blue-100 bg-white p-2"><Image src={imagePreviewUrl} alt="ตัวอย่างรูปโพยที่เลือก" width={160} height={112} unoptimized className="max-h-28 w-40 rounded object-contain" /><button type="button" onClick={() => setImagePreviewUrl(null)} className="text-xs text-slate-500 underline">ล้างรูป</button></div>}
+                  <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-semibold text-blue-900">วางข้อความหลายบรรทัดแล้วแปลงอัตโนมัติ</p></div>
+                  <div className="mt-2 grid gap-1 rounded-lg border border-blue-200 bg-white/80 p-2 text-[11px] text-blue-950 sm:grid-cols-2">
+                    <p><strong>แยกบน/ล่าง:</strong> <code>บน</code> แล้ว <code>7350</code></p>
+                    <p><strong>หลายเลขเท่ากัน:</strong> <code>ตัวละ 20</code> แล้ว <code>123 456</code></p>
+                    <p><strong>โต๊ด:</strong> <code>ตัวละ 20 โต๊ด</code> แล้ว <code>123 456</code></p>
+                    <p><strong>2 บน+ล่าง:</strong> <code>12=50x50</code></p>
+                    <p><strong>3 บน+โต๊ด:</strong> <code>123=50x50</code></p>
+                    <p><strong>3 บน+โต๊ด+ล่าง:</strong> <code>123=50x50x50</code></p>
+                    <p><strong>ไฟล์:</strong> <code>เลข,บน,โต๊ด,ล่าง</code></p>
+                  </div>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row"><textarea value={autoText} onChange={(event) => setAutoText(event.target.value)} placeholder="วางตรงนี้" aria-label="ข้อความคีย์โพยอัตโนมัติ" className="min-h-20 min-w-0 flex-1 resize-y rounded-lg border border-blue-200 bg-white px-3 py-2 font-mono text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600" /><Button type="button" size="sm" onClick={applyAutoEntry} disabled={!open || !autoText.trim()} className="sm:self-end">แปลงลงตาราง</Button></div>
+                </section>
                 <section className="order-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5"><div className="flex items-center gap-2"><h2 className="text-base font-bold text-blue-700">แผ่นที่ {sheet}</h2><span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">{formatNumber(rows.length)} รายการ</span></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={() => updateRows(rows.map((row) => ({ ...row, number: row.number.split("").reverse().join("") })))} disabled={!rows.length || !open}><ArrowLeftRight className="size-4" /> กลับเลข</Button><input ref={fileRef} type="file" accept=".csv,.txt,text/csv,text/plain" className="hidden" onChange={(e) => void importFile(e.target.files?.[0])} /><Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={!open}><Upload className="size-4" /> นำเข้า</Button><Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" /> พิมพ์บิล</Button></div></div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5"><div className="flex items-center gap-2"><h2 className="text-base font-bold text-blue-700">แผ่นที่ {sheet}</h2><span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">{formatNumber(rows.length)} รายการ</span></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={() => updateRows(rows.map((row) => ({ ...row, number: row.number.split("").reverse().join("") })))} disabled={!rows.length || !open}><ArrowLeftRight className="size-4" /> กลับเลข</Button><input ref={fileRef} type="file" accept=".csv,.txt,text/csv,text/plain" className="hidden" onChange={(e) => void importFile(e.target.files?.[0])} /><Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={!open}><Upload className="size-4" /> นำเข้า</Button><Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" /> พิมพ์บิล</Button><Button variant="outline" size="sm" onClick={() => void removeSheet()} disabled={!open} className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /> ล้างข้อมูลแผ่นนี้</Button></div></div>
                   <div className="max-h-[45vh] space-y-2 overflow-y-auto p-3 sm:hidden">
                     {rows.length === 0 && <p className="py-5 text-center text-sm text-slate-500">ยังไม่มีเลขในแผ่นนี้ เริ่มคีย์เลขด้านบน</p>}
                     {rows.map((row, i) => <article key={row.id} className={`rounded-lg border p-3 ${exceededNumbers.has(row.number) ? "border-red-400 bg-red-50" : limitedSet.has(row.number) ? "border-amber-300 bg-amber-50" : `border-slate-200 ${numberRowTone(row.type)}`}`}>
@@ -785,12 +833,12 @@ export function EntryPage() {
                       <div className="mt-2 flex justify-end gap-2 border-t border-slate-200 pt-2"><Button type="button" variant="outline" size="sm" onClick={() => editRow(row)} aria-label={`แก้ไขเลข ${row.number}`}><Pencil className="size-4" /> แก้ไข</Button><Button type="button" variant="outline" size="sm" onClick={() => updateRows(rows.filter((item) => item.id !== row.id))} aria-label={`ลบเลข ${row.number}`}><Trash2 className="size-4" /> ลบ</Button></div>
                     </article>)}
                   </div>
-                  <div ref={rowsTableRef} className="hidden max-h-[46vh] overflow-auto sm:block"><table className="w-full text-center text-sm"><thead className="sticky top-0 z-10 bg-slate-50 text-xs font-semibold text-slate-600"><tr><th className="px-1.5 py-1.5">ลำดับ</th><th className="px-1.5 py-1.5">เลข</th><th className="px-1.5 py-1.5">บน</th><th className="px-1.5 py-1.5">โต๊ด</th><th className="px-1.5 py-1.5">ล่าง</th><th className="px-1.5 py-1.5">รวม</th><th className="px-1.5 py-1.5">อัตราจ่าย</th><th className="px-1.5 py-1.5">จัดการ</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row, i) => <tr key={row.id} className={exceededNumbers.has(row.number) ? "bg-red-50" : limitedSet.has(row.number) ? "bg-amber-50" : numberRowTone(row.type)}><td className="px-1.5 py-1.5 text-slate-500">{i + 1}</td><td className={`px-1.5 py-1.5 text-[15px] font-bold ${numberTone(row.type)}`}>{row.number}</td><td className="px-1.5 py-1.5 tabular-nums">{row.top ? formatNumber(row.top) : "—"}</td><td className="px-1.5 py-1.5 tabular-nums">{row.tod ? formatNumber(row.tod) : "—"}</td><td className="px-1.5 py-1.5 tabular-nums">{row.bottom ? formatNumber(row.bottom) : "—"}</td><td className="px-1.5 py-1.5 font-bold tabular-nums text-blue-700">{formatNumber(rowTotal(row))}{limitedSet.has(row.number) && <span className={`ml-1 rounded px-1 text-[10px] ${row.useLimitedRate !== false ? "bg-red-100 text-red-700" : "bg-slate-200 text-slate-600"}`}>อั้น</span>}</td><td className="px-1.5 py-1.5"><div className={`flex items-center justify-center gap-1 text-[10px] font-medium ${row.useLimitedRate !== false ? "text-red-700" : "text-slate-500"}`}>{limitedSet.has(row.number) && <><Switch checked={row.useLimitedRate !== false} onCheckedChange={(checked) => updateRows(rows.map((item) => item.id === row.id ? { ...item, useLimitedRate: checked } : item))} aria-label={`ใช้อัตราเลขอั้นสำหรับเลข ${row.number}`} className="h-5 w-9 data-[state=checked]:bg-red-600 [&_[data-state=checked]]:data-[state=checked]:translate-x-[18px]" />{row.useLimitedRate !== false ? "อัตราอั้น" : "จ่ายเต็ม"}</>}</div></td><td className="px-1 py-0.5"><div className="flex justify-center"><button type="button" aria-label={`แก้ไขเลข ${row.number}`} onClick={() => editRow(row)} className="rounded p-1.5 text-blue-600 hover:bg-blue-50 max-md:p-2.5"><Pencil className="size-4" /></button><button type="button" aria-label={`ลบเลข ${row.number}`} onClick={() => updateRows(rows.filter((item) => item.id !== row.id))} className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 max-md:p-2.5"><Trash2 className="size-4" /></button></div></td></tr>)}<tr className="bg-blue-50/30"><td className="px-1.5 py-1.5 text-slate-500">{rows.length + 1}</td><td colSpan={7} className="px-1.5 py-1.5 text-left text-xs text-slate-400">เพิ่มรายการใหม่ในช่องคีย์ด้านบน</td></tr></tbody></table></div>
+                  <div ref={rowsTableRef} className="hidden max-h-[46vh] overflow-auto sm:block"><table className="w-full text-center text-sm"><thead className="sticky top-0 z-10 bg-pink-100 text-xs font-semibold text-pink-800"><tr><th className="px-1.5 py-1.5">ลำดับ</th><th className="px-1.5 py-1.5">เลข</th><th className="px-1.5 py-1.5">บน</th><th className="px-1.5 py-1.5">โต๊ด</th><th className="px-1.5 py-1.5">ล่าง</th><th className="px-1.5 py-1.5">รวม</th><th className="px-1.5 py-1.5">อัตราจ่าย</th><th className="px-1.5 py-1.5">จัดการ</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row, i) => <tr key={row.id} className={exceededNumbers.has(row.number) ? "bg-red-50" : limitedSet.has(row.number) ? "bg-amber-50" : numberRowTone(row.type)}><td className="px-1.5 py-1.5 text-slate-500">{i + 1}</td><td className={`px-1.5 py-1.5 text-[15px] font-bold ${numberTone(row.type)}`}>{row.number}</td><td className="px-1.5 py-1.5 tabular-nums">{row.top ? formatNumber(row.top) : "—"}</td><td className="px-1.5 py-1.5 tabular-nums">{row.tod ? formatNumber(row.tod) : "—"}</td><td className="px-1.5 py-1.5 tabular-nums">{row.bottom ? formatNumber(row.bottom) : "—"}</td><td className="px-1.5 py-1.5 font-bold tabular-nums text-blue-700">{formatNumber(rowTotal(row))}{limitedSet.has(row.number) && <span className={`ml-1 rounded px-1 text-[10px] ${row.useLimitedRate !== false ? "bg-red-100 text-red-700" : "bg-slate-200 text-slate-600"}`}>อั้น</span>}</td><td className="px-1.5 py-1.5"><div className={`flex items-center justify-center gap-1 text-[10px] font-medium ${row.useLimitedRate !== false ? "text-red-700" : "text-slate-500"}`}>{limitedSet.has(row.number) && <><Switch checked={row.useLimitedRate !== false} onCheckedChange={(checked) => updateRows(rows.map((item) => item.id === row.id ? { ...item, useLimitedRate: checked } : item))} aria-label={`ใช้อัตราเลขอั้นสำหรับเลข ${row.number}`} className="h-5 w-9 data-[state=checked]:bg-red-600 [&_[data-state=checked]]:data-[state=checked]:translate-x-[18px]" />{row.useLimitedRate !== false ? "อัตราอั้น" : "จ่ายเต็ม"}</>}</div></td><td className="px-1 py-0.5"><div className="flex justify-center"><button type="button" aria-label={`แก้ไขเลข ${row.number}`} onClick={() => editRow(row)} className="rounded p-1.5 text-blue-600 hover:bg-blue-50 max-md:p-2.5"><Pencil className="size-4" /></button><button type="button" aria-label={`ลบเลข ${row.number}`} onClick={() => updateRows(rows.filter((item) => item.id !== row.id))} className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 max-md:p-2.5"><Trash2 className="size-4" /></button></div></td></tr>)}<tr className="bg-blue-50/30"><td className="px-1.5 py-1.5 text-slate-500">{rows.length + 1}</td><td colSpan={7} className="px-1.5 py-1.5 text-left text-xs text-slate-400">เพิ่มรายการใหม่ในช่องคีย์ด้านบน</td></tr></tbody></table></div>
                   <div className="grid gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2 text-sm sm:grid-cols-[auto_1fr_1fr_1fr]"><span className="font-semibold">{formatNumber(rows.length)} รายการ</span><span>บน <strong className="ml-2 text-blue-700">{money(totals.top)}</strong></span><span>โต๊ด <strong className="ml-2 text-blue-700">{money(totals.tod)}</strong></span><span>ล่าง <strong className="ml-2 text-blue-700">{money(totals.bottom)}</strong></span></div>
                 </section>
 
-                <section className="order-3 rounded-xl border border-blue-200 bg-blue-50 p-4">
-                  <h2 className="font-bold text-[#102356]">4. ตรวจยอดและรับเงินก่อนออกบิล</h2>
+                <section className="order-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                  <h2 className="font-bold text-emerald-900">4. ตรวจยอดและรับเงินก่อนออกบิล</h2>
                   <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <div><p className="text-xs text-slate-500">ยอดเลขทั้งหมด</p><p className="text-lg font-bold tabular-nums">{money(totals.total)}</p></div>
                     <div><p className="text-xs text-slate-500">ส่วนลด {discountPercent || 0}%</p><p className="text-lg font-bold tabular-nums">− {money(Number.isFinite(discountAmount) ? discountAmount : 0)}</p></div>

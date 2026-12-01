@@ -28,6 +28,7 @@ export const autoSaveBill = (bill: { collectorId: string; periodId: string; shee
   api<Bill>("/bills/auto", { method: "PUT", body: bill });
 export const updateBillLines = (billId: string, lines: BetLine[]) => api<Bill>(`/bills/${billId}/lines`, { method: "PATCH", body: { lines } });
 export const updateBillDiscount = (billId: string, numberDiscountPercent: number, runDiscountPercent: number) => api<Bill>(`/bills/${billId}/discount`, { method: "PATCH", body: { numberDiscountPercent, runDiscountPercent } });
+export const deleteBill = (billId: string) => api<void>(`/bills/${billId}`, { method: "DELETE" });
 
 export const createDealer = (name: string) => api<Dealer>("/dealers", { method: "POST", body: { name } });
 

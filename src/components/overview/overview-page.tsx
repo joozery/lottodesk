@@ -246,13 +246,14 @@ export function OverviewPage() {
   const [query, setQuery] = useState("");
   const [nonce, setNonce] = useState(0);
 
-  const data = useDealersData(nonce, () => ({ lottery, periodId: null, ...range }));
+  const data = useDealersData(nonce, () => ({ lottery, periodId: null, ...range }), () => ({ lottery, periodId: null, from: "0000-01-01", to: "9999-12-31" }));
   const periods = new Map((data.periods ?? []).map((p) => [p.id, p]));
   const periodLabel = `${formatDate(range.from)} – ${formatDate(range.to)}`;
   const selectedDealer = data.dealers?.find((d) => d.id === dealerId);
   const collectorIds = selectedDealer ? new Set(selectedDealer.collectors.map((c) => c.id)) : null;
-  const bills = (data.ledger?.bills ?? []).filter((b) => !collectorIds || collectorIds.has(b.collectorId));
-  const payments = (data.ledger?.payments ?? []).filter((p) => !collectorIds || collectorIds.has(p.collectorId));
+  const inRange = (value: string) => value.slice(0, 10) >= range.from && value.slice(0, 10) <= range.to;
+  const bills = (data.ledger?.bills ?? []).filter((b) => inRange(b.createdAt) && (!collectorIds || collectorIds.has(b.collectorId)));
+  const payments = (data.ledger?.payments ?? []).filter((p) => inRange(p.at) && (!collectorIds || collectorIds.has(p.collectorId)));
   const activities = (data.ledger?.activities ?? []).filter((a) => {
     if (collectorIds && !collectorIds.has(a.collectorId)) return false;
     return a.at.slice(0, 10) >= range.from && a.at.slice(0, 10) <= range.to;

@@ -87,6 +87,16 @@ export function billsRouter() {
     res.json(pubBill(bill.toObject()));
   });
 
+  r.delete("/:id", async (req, res) => {
+    const bill = await Bill.findById(req.params.id);
+    if (!bill) throw new HttpError(404, "ไม่พบบิล");
+    const paidAmount = Math.max(0, bill.amount - bill.outstanding);
+    if (paidAmount > 0) throw new HttpError(400, "ลบบิลนี้ไม่ได้เนื่องจากมีการรับเงินแล้ว");
+    await Payment.deleteMany({ billId: bill._id });
+    await bill.deleteOne();
+    res.status(204).end();
+  });
+
   r.get("/:id", async (req, res) => {
     const bill = await Bill.findById(req.params.id).lean();
     if (!bill) throw new HttpError(404, "ไม่พบบิล");
