@@ -1,6 +1,8 @@
 import { paymentStatusOf, PAYMENT_LABEL, type BillView } from "./bills";
 import { formatDate, formatNumber, lotteryLabel } from "./format";
-import { BET_LABEL } from "./prize-calc";
+import type { PrizeResult } from "./prize";
+import { BET_LABEL, linePrize } from "./prize-calc";
+import { ratesForLine } from "./bills";
 
 const W = 1080;
 const PAD = 56;
@@ -61,8 +63,13 @@ function fit(ctx: CanvasRenderingContext2D, text: string, maxWidth: number) {
 }
 
 /** สร้างภาพใบรับโพย (PNG) จากข้อมูลบิล — กว้าง 1080px, สูง 1080px เมื่อมีไม่เกิน 6 รายการ */
-export async function renderBillImage(view: BillView): Promise<Blob> {
+export async function renderBillImage(view: BillView, prizeResult: PrizeResult | null = null): Promise<Blob> {
   const { bill, period } = view;
+  const winningLines = prizeResult ? bill.lines.flatMap((line) => {
+    const payout = linePrize(line, bill.lottery, prizeResult, ratesForLine(bill, line));
+    return payout > 0 ? [{ type: BET_LABEL[line.type], number: line.number, stake: line.amount, payout }] : [];
+  }) : [];
+  const winningKeys = new Set(prizeResult ? bill.lines.filter((line) => linePrize(line, bill.lottery, prizeResult, ratesForLine(bill, line)) > 0).map((line) => `${line.type}:${line.number}`) : []);
   const grouped = new Map<string, Partial<Record<(typeof TABLE_TYPES)[number], number>>>();
   bill.lines.forEach((line) => {
     const values = grouped.get(line.number) ?? {};
@@ -72,7 +79,8 @@ export async function renderBillImage(view: BillView): Promise<Blob> {
   const tableRows = Array.from(grouped.entries()).slice(0, MAX_ROWS);
   const hidden = Array.from(grouped.entries()).slice(MAX_ROWS);
   const rows = tableRows.length + (hidden.length ? 1 : 0) + 1;
-  const H = 1140 + Math.max(0, rows - BASE_ROWS) * ROW_H;
+  const winnerBoxH = prizeResult ? (winningLines.length ? 130 + winningLines.length * 42 : 134) : 0;
+  const H = 1032 + Math.max(0, rows - BASE_ROWS) * ROW_H + winnerBoxH;
 
   // ใช้ฟอนต์เดียวกับหน้าเว็บ (Noto Sans Thai) และรอให้โหลดเสร็จก่อนวาด
   const family = getComputedStyle(document.body).fontFamily;
@@ -132,12 +140,20 @@ export async function renderBillImage(view: BillView): Promise<Blob> {
 
   let y = tableTop + headerH;
   const drawGridRow = (number: string, values: Partial<Record<(typeof TABLE_TYPES)[number], number>>, fill = C.white) => {
-    ctx.fillStyle = fill;
+    const rowHasWinner = TABLE_TYPES.some((type) => winningKeys.has(`${type}:${number}`));
+    ctx.fillStyle = rowHasWinner ? "#ecfdf5" : fill;
     ctx.fillRect(PAD, y, tableW, ROW_H);
     font(700, 24);
-    text(number, PAD + tableColW / 2, y + 30, "center", C.ink);
+    text(number, PAD + tableColW / 2, y + 30, "center", rowHasWinner ? "#047857" : C.ink);
     font(600, 20);
-    TABLE_TYPES.forEach((type, index) => text(values[type] ? formatMoney(values[type]!) : "-", PAD + tableColW * (index + 1) + tableColW / 2, y + 29, "center", C.ink));
+    TABLE_TYPES.forEach((type, index) => {
+      const winner = winningKeys.has(`${type}:${number}`);
+      if (winner) {
+        ctx.fillStyle = "#bbf7d0";
+        ctx.fillRect(PAD + tableColW * (index + 1), y, tableColW, ROW_H);
+      }
+      text(values[type] ? formatMoney(values[type]!) : "-", PAD + tableColW * (index + 1) + tableColW / 2, y + 29, "center", winner ? "#047857" : C.ink);
+    });
     ctx.strokeStyle = C.line;
     ctx.lineWidth = 1;
     ctx.strokeRect(PAD, y, tableW, ROW_H);
@@ -169,13 +185,41 @@ export async function renderBillImage(view: BillView): Promise<Blob> {
   text(`รวม (${formatNumber(bill.lines.length)} รายการ)`, PAD + 24, y + 34, "left", C.muted);
   text(baht(bill.grossAmount ?? bill.amount), W - PAD - 24, y + 34, "right", C.ink);
   y += 52;
-  y += 8;
-  roundRect(ctx, PAD, y, W - PAD * 2, 88, 18, C.navy);
-  font(600, 32);
-  text("ยอดเต็ม", PAD + 32, y + 56, "left", C.white);
-  font(700, 46);
-  text(baht(bill.grossAmount ?? bill.amount), W - PAD - 32, y + 58, "right", C.white);
-  y += 88 + 20;
+  if (prizeResult) {
+    const boxH = winnerBoxH;
+    roundRect(ctx, PAD, y, W - PAD * 2, boxH, 18, "#f0fdf4");
+    font(700, 26);
+    text("เลขที่ถูกรางวัล", PAD + 24, y + 38, "left", "#065f46");
+    if (winningLines.length) {
+      font(700, 18);
+      text("ประเภท", PAD + 24, y + 70, "left", "#047857");
+      text("เลข", PAD + 440, y + 70, "left", "#047857");
+      text("เงินแทง", PAD + 700, y + 70, "right", "#047857");
+      text("เงินรางวัล", W - PAD - 24, y + 70, "right", "#047857");
+      winningLines.forEach((winner, index) => {
+        const rowY = y + 108 + index * 42;
+        font(600, 18);
+        text(winner.type, PAD + 24, rowY, "left", C.ink);
+        font(700, 20);
+        text(winner.number, PAD + 440, rowY, "left", "#047857");
+        font(500, 18);
+        text(baht(winner.stake), PAD + 700, rowY, "right", C.ink);
+        font(700, 18);
+        text(baht(winner.payout), W - PAD - 24, rowY, "right", "#047857");
+      });
+      const totalPayout = winningLines.reduce((sum, winner) => sum + winner.payout, 0);
+      const totalY = y + 96 + winningLines.length * 42;
+      ctx.fillStyle = "#dcfce7";
+      ctx.fillRect(PAD + 12, totalY - 28, W - PAD * 2 - 24, 42);
+      font(700, 19);
+      text("รวมถูกรางวัล", PAD + 28, totalY, "left", "#065f46");
+      text(baht(totalPayout), W - PAD - 28, totalY, "right", "#047857");
+    } else {
+      font(500, 20);
+      text("ไม่มีเลขถูกรางวัล", PAD + 24, y + 82, "left", C.muted);
+    }
+    y += boxH + 20;
+  }
 
   // ท้ายภาพ
   font(400, 22);

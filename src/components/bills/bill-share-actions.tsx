@@ -5,6 +5,7 @@ import { ImageDown, Info, Printer, Send } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { billSummaryText, copyText, downloadBlob, FACEBOOK_URL, lineTextShareUrl, printImage, renderBillImage, shareBillImage } from "@/lib/bill-image";
 import type { BillView } from "@/lib/bills";
+import type { PrizeResult } from "@/lib/prize";
 
 type Busy = "line" | "facebook" | "download" | "print" | null;
 type Note = { tone: "info" | "warn" | "error"; text: string; link?: { href: string; label: string; color: string } } | null;
@@ -18,7 +19,7 @@ function FacebookIcon() {
 }
 
 /** ปุ่มแชร์ภาพบิลไป LINE / Facebook, ดาวน์โหลดภาพ 1:1, พิมพ์บิล */
-export function BillShareActions({ view }: { view: BillView }) {
+export function BillShareActions({ view, prizeResult }: { view: BillView; prizeResult?: PrizeResult | null }) {
   const [busy, setBusy] = useState<Busy>(null);
   const [note, setNote] = useState<Note>(null);
 
@@ -26,7 +27,7 @@ export function BillShareActions({ view }: { view: BillView }) {
     setBusy(kind);
     setNote(null);
     try {
-      const blob = await renderBillImage(view);
+      const blob = await renderBillImage(view, prizeResult);
       if (kind === "download") {
         downloadBlob(blob, `${view.bill.no}.png`);
         setNote({ tone: "info", text: `บันทึกภาพ ${view.bill.no}.png แล้ว` });

@@ -41,6 +41,10 @@ export function BillDetailPanel({ view, onClose, onSaved }: { view: BillView; on
   const runPercent = bill.specialRunDiscountPercent ?? 8;
   const numberDiscountAmount = Math.round(numberGross * numberPercent) / 100;
   const runDiscountAmount = Math.round(runGross * runPercent) / 100;
+  const winningLines = confirmed && prize.data ? bill.lines.flatMap((line) => {
+    const payout = linePrize(line, bill.lottery, prize.data!, ratesForLine(bill, line));
+    return payout > 0 ? [{ type: BET_LABEL[line.type], number: line.number, stake: line.amount, payout }] : [];
+  }) : [];
 
   return (
     <div className="flex flex-col gap-4 p-4">
@@ -108,6 +112,18 @@ export function BillDetailPanel({ view, onClose, onSaved }: { view: BillView; on
         )}
       </section>
 
+      {confirmed && prize.data && (
+        <section aria-label="เลขที่ถูกรางวัล" className="overflow-hidden rounded-lg border border-emerald-200 bg-emerald-50/60">
+          <div className="border-b border-emerald-200 px-3.5 py-2.5 text-sm font-semibold text-emerald-900">เลขที่ถูกรางวัล</div>
+          {winningLines.length ? (
+            <div className="divide-y divide-emerald-100">
+              {winningLines.map((winner, index) => <div key={`${winner.type}-${winner.number}-${index}`} className="grid grid-cols-[1.2fr_.8fr_1fr_1.2fr] items-center gap-2 px-3.5 py-2 text-sm"><span className="font-medium text-emerald-900">{winner.type}</span><span className="font-mono font-bold text-emerald-900">{winner.number}</span><span className="text-right tabular-nums text-emerald-800">{baht(winner.stake)}</span><span className="text-right font-semibold tabular-nums text-emerald-700">+ {baht(winner.payout)}</span></div>)}
+            </div>
+          ) : <p className="px-3.5 py-3 text-sm text-slate-500">ไม่มีเลขถูกรางวัล</p>}
+          {winningLines.length > 0 && <div className="flex justify-between border-t border-emerald-200 px-3.5 py-2 text-sm font-semibold text-emerald-900"><span>รวมเงินรางวัล</span><span>{baht(winningLines.reduce((sum, winner) => sum + winner.payout, 0))}</span></div>}
+        </section>
+      )}
+
       <div className="flex items-center justify-between rounded-lg bg-navy px-4 py-3 text-white">
         <span className="font-semibold">ยอดสุทธิ</span>
         <span className="text-2xl font-bold tabular-nums">{baht(bill.amount)}</span>
@@ -120,7 +136,7 @@ export function BillDetailPanel({ view, onClose, onSaved }: { view: BillView; on
         </div>
       </div>
 
-      <BillShareActions view={view} />
+      <BillShareActions view={view} prizeResult={prize.data ?? null} />
 
       <BillEditDialog bill={bill} open={editOpen} onOpenChange={setEditOpen} onSaved={() => onSaved?.()} />
 

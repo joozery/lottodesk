@@ -411,8 +411,7 @@ export function EntryPage() {
     const nextSheets = { ...sheets, [nextKey]: sheets[nextKey] ?? [] };
     setSheets((current) => ({ ...current, [nextKey]: current[nextKey] ?? [] }));
     setSheet(next);
-    setNumber("");
-    setEditingId(null);
+    clearEntry(true);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSheets));
     } catch {
@@ -598,6 +597,7 @@ export function EntryPage() {
     }
     const next = [...rows, ...rowsByNumber.values()];
     updateRows(next);
+    setReverse(false);
     if (exceededNumbers.has(number)) setNotice(`เลข ${number} เกินวงเงิน ${money(excessByNumber(number))} กรุณาตรวจสอบก่อนออกบิล`);
     else if (limitedSet.has(number)) setNotice(`เลข ${number} เป็นเลขอั้นงวดนี้ กรุณาตรวจสอบก่อนออกบิล`);
     clearEntry(!lockAmount);
