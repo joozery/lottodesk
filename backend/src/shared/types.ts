@@ -109,6 +109,8 @@ export type Limits = Partial<Record<BetType, number>>;
 export interface NumberExposure {
   type: BetType;
   number: string;
+  /** ฝั่งที่เลขโต๊ดถูกคีย์ไว้ ใช้แยกโต๊ดบน/โต๊ดล่างตอนแสดงผล */
+  todSides?: ("top" | "bottom")[];
   /** ยอดซื้อรวมของเลขนี้ในงวด */
   total: number;
   limit: number | null;

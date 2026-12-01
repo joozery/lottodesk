@@ -31,18 +31,25 @@ export async function computeExposure(periodId: string): Promise<Exposure> {
     Bill.find({ periodId }, { lines: 1 }).lean(),
     LayOff.find({ periodId }).sort({ at: -1 }).lean(),
   ]);
-  const bought = new Map<string, number>();
-  for (const b of bills) for (const l of b.lines) bought.set(keyOf(l.type, l.number), (bought.get(keyOf(l.type, l.number)) ?? 0) + l.amount);
+  const bought = new Map<string, { total: number; todSides: Set<"top" | "bottom"> }>();
+  for (const b of bills) for (const l of b.lines) {
+    const key = keyOf(l.type, l.number);
+    const current = bought.get(key) ?? { total: 0, todSides: new Set<"top" | "bottom">() };
+    current.total += l.amount;
+    if (l.type === "tod3" && l.todSide) current.todSides.add(l.todSide);
+    bought.set(key, current);
+  }
   const laid = new Map<string, number>();
   for (const s of sheets) for (const l of s.lines) laid.set(keyOf(l.type, l.number), (laid.get(keyOf(l.type, l.number)) ?? 0) + l.amount);
 
-  const rows: NumberExposure[] = [...bought].map(([key, total]) => {
+  const rows: NumberExposure[] = [...bought].map(([key, boughtData]) => {
     const [type, number] = key.split(":") as [BetType, string];
+    const total = boughtData.total;
     const limit = limits[type] ?? null;
     const laidOff = laid.get(key) ?? 0;
     const retained = total - laidOff;
     return {
-      type, number, total, limit,
+      type, number, ...(type === "tod3" && boughtData.todSides.size ? { todSides: [...boughtData.todSides] } : {}), total, limit,
       over: limit === null ? 0 : Math.max(0, total - limit),
       laidOff, retained,
       excess: limit === null ? 0 : Math.max(0, retained - limit),
@@ -50,7 +57,7 @@ export async function computeExposure(periodId: string): Promise<Exposure> {
   });
   rows.sort((a, b) => b.excess - a.excess || b.over - a.over || b.total - a.total || a.number.localeCompare(b.number));
   const sum = (xs: Iterable<number>) => [...xs].reduce((s, n) => s + n, 0);
-  return { limits, rows, sheets: sheets.map(pubLayoff), totalBought: sum(bought.values()), totalLaidOff: sum(laid.values()) };
+  return { limits, rows, sheets: sheets.map(pubLayoff), totalBought: sum([...bought.values()].map((entry) => entry.total)), totalLaidOff: sum(laid.values()) };
 }
 
 /** ส่วนลดตั้งต้นและส่วนลดขั้นบันไดแยกตามประเภทการแทง */

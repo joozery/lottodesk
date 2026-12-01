@@ -33,12 +33,16 @@ function uniquePermutations(value: string) {
   return [...result];
 }
 function sortedDigits(value: string) { return [...value].sort().join(""); }
-function winningRow(row: Pick<NumberExposure, "type" | "number">, lottery: Lottery, result: PrizeResult | null) {
+function winningRow(row: Pick<NumberExposure, "type" | "number" | "todSides">, lottery: Lottery, result: PrizeResult | null) {
   if (!result) return false;
   const p = payoutNumbers(lottery, result);
   switch (row.type) {
     case "top3": return row.number === p.top3;
-    case "tod3": return sortedDigits(row.number) === sortedDigits(p.top3) || p.bottom3.some((number) => sortedDigits(row.number) === sortedDigits(number));
+    case "tod3": {
+      const sides = row.todSides ?? ["top", "bottom"];
+      return (sides.includes("top") && sortedDigits(row.number) === sortedDigits(p.top3))
+        || (sides.includes("bottom") && p.bottom3.some((number) => sortedDigits(row.number) === sortedDigits(number)));
+    }
     case "bottom3": return p.bottom3.includes(row.number);
     case "top2": return row.number === p.top2;
     case "bottom2": return row.number === p.bottom2;
