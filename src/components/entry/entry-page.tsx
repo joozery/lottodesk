@@ -380,20 +380,33 @@ export function EntryPage() {
   for (const row of allRows) draftByNumber.set(row.number, (draftByNumber.get(row.number) ?? 0) + rowTotal(row));
   const exceededNumbers = new Set([...draftByNumber.keys()].filter((value) => limitedAmounts[value] !== undefined && (purchasedByNumber.get(value) ?? 0) + (draftByNumber.get(value) ?? 0) > limitedAmounts[value]));
   const excessByNumber = (value: string) => Math.max(0, Math.round(((purchasedByNumber.get(value) ?? 0) + (draftByNumber.get(value) ?? 0) - (limitedAmounts[value] ?? 0)) * 100) / 100);
-  const sheetNumbers = Array.from(new Set([1, sheet, ...collectorBills.map((bill) => bill.sheet), ...Object.keys(sheets).filter((k) => k.startsWith(`${prefix}|`)).map((k) => Number(k.split("|").at(-1)))]))
+  const sheetNumbers = Array.from(new Set([1, sheet, ...collectorBills.map((bill) => bill.sheet), ...Object.entries(sheets).filter(([k, value]) => k.startsWith(`${prefix}|`) && value.length > 0).map(([k]) => Number(k.split("|").at(-1)))]))
     .filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
 
   function addSheet() {
-    const next = Math.max(...sheetNumbers) + 1;
+    if (!rows.length) {
+      setNotice("กรุณาเพิ่มรายการในแผ่นปัจจุบันก่อนเพิ่มแผ่นใหม่");
+      numberRef.current?.focus();
+      return;
+    }
+    const next = Math.max(1, ...sheetNumbers) + 1;
     const nextKey = sheetKey(lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? "", next);
-    const nextSheets = nextKey in sheets ? sheets : { ...sheets, [nextKey]: [] };
-    setSheets(nextSheets);
+    const nextSheets = { ...sheets, [nextKey]: sheets[nextKey] ?? [] };
+    setSheets((current) => ({ ...current, [nextKey]: current[nextKey] ?? [] }));
     setSheet(next);
+    setNumber("");
+    setEditingId(null);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSheets));
     } catch {
       // Keep the sheet in memory if browser storage is unavailable.
     }
+    // Let the new sheet render, then place the cursor in the number field so
+    // keyboard entry can continue without an extra click.
+    window.requestAnimationFrame(() => {
+      numberRef.current?.focus();
+      numberRef.current?.select();
+    });
   }
 
   useEffect(() => {
@@ -713,7 +726,7 @@ export function EntryPage() {
               <aside className="min-w-0 space-y-3 max-lg:order-2">
                 <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
                   <h2 className="font-bold text-[#102356]">แผ่นโพย</h2><p className="mt-0.5 text-xs text-slate-500">ลูกค้าเดียวมีหลายแผ่นได้</p>
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">{sheetNumbers.map((n) => <button key={n} type="button" onClick={() => setSheet(n)} className={`size-8 rounded-lg border text-sm font-semibold ${n === sheet ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 text-slate-700 hover:border-blue-300"}`}>{n}</button>)}<button type="button" onClick={addSheet} className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 px-2 text-sm font-medium text-blue-600"><Plus className="size-3.5" /> เพิ่มแผ่น <span className="text-[11px] text-blue-400">(+)</span></button></div>
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">{sheetNumbers.map((n) => <button key={n} type="button" onClick={() => setSheet(n)} className={`size-8 rounded-lg border text-sm font-semibold ${n === sheet ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 text-slate-700 hover:border-blue-300"}`}>{n}</button>)}<button type="button" onClick={addSheet} disabled={!open || !rows.length} className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 px-2 text-sm font-medium text-blue-600 disabled:cursor-not-allowed disabled:opacity-40"><Plus className="size-3.5" /> เพิ่มแผ่น <span className="text-[11px] text-blue-400">(+)</span></button></div>
                 </section>
               </aside>
 
