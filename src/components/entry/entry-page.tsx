@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FocusEvent, type FormEvent, type Keyb
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowLeftRight, Keyboard, Pencil, Plus, Printer, Trash2, Upload } from "@/components/icons";
+import { EditCollectorDialog } from "@/components/dealers/entity-dialogs";
 import { LotteryFilter } from "@/components/dealers/lottery-filter";
 import { TopBar } from "@/components/layout/top-bar";
 import { Button } from "@/components/ui/button";
@@ -252,6 +253,7 @@ export function EntryPage() {
   const [notice, setNotice] = useState("");
   const [newCollector, setNewCollector] = useState("");
   const [addingCollector, setAddingCollector] = useState(false);
+  const [editCollectorOpen, setEditCollectorOpen] = useState(false);
   const [paidInput, setPaidInput] = useState("");
   const [sheets, setSheets] = useState<SheetMap>(initialSheets);
   const [, setAutoSaving] = useState(false);
@@ -732,7 +734,12 @@ export function EntryPage() {
                   <h2 className="font-bold text-[#102356]">ลูกค้าหลัก</h2>
                   <p className="mt-0.5 text-xs text-slate-500">เลือกลูกค้าที่ต้องการคีย์โพย</p>
                   <div className="mt-2 space-y-1 pr-1">
-                    {collectorOptions.map(({ collector: c, dealer: d }) => <button key={c.id} type="button" onClick={() => { setCollectorChoice(c.id); setSheet(1); setPaidInput(""); }} className={`w-full rounded-lg border px-3 py-2 text-left text-sm transition ${c.id === collector.id ? "border-blue-600 bg-blue-600 font-semibold text-white" : "border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50"}`}><span className="block truncate">{c.name}</span>{dealers.length > 1 && <span className={`block truncate text-[11px] ${c.id === collector.id ? "text-blue-100" : "text-slate-400"}`}>{d.name}</span>}</button>)}
+                    {collectorOptions.map(({ collector: c, dealer: d }) => (
+                      <div key={c.id} className="flex items-center gap-1">
+                        <button type="button" onClick={() => { setCollectorChoice(c.id); setSheet(1); setPaidInput(""); }} className={`min-w-0 flex-1 rounded-lg border px-3 py-2 text-left text-sm transition ${c.id === collector.id ? "border-blue-600 bg-blue-600 font-semibold text-white" : "border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50"}`}><span className="block truncate">{c.name}</span>{dealers.length > 1 && <span className={`block truncate text-[11px] ${c.id === collector.id ? "text-blue-100" : "text-slate-400"}`}>{d.name}</span>}</button>
+                        {c.id === collector.id && <button type="button" onClick={() => setEditCollectorOpen(true)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-blue-600" aria-label={`แก้ไขชื่อลูกค้า ${c.name}`}><Pencil className="size-4" /></button>}
+                      </div>
+                    ))}
                   </div>
                   <Button type="button" variant="outline" size="sm" className="mt-3 w-full" onClick={() => setAddingCollector((value) => !value)}><Plus className="size-4" /> เพิ่มลูกค้าหลัก</Button>
                   {addingCollector && <form onSubmit={(e) => { void addCollector(e); }} className="mt-2 flex gap-2"><Input value={newCollector} onChange={(e) => setNewCollector(e.target.value)} placeholder="ชื่อลูกค้าหลัก" aria-label="ชื่อลูกค้าหลักใหม่" /><Button type="submit" size="sm">บันทึก</Button></form>}
@@ -804,6 +811,7 @@ export function EntryPage() {
               </aside>
             </div>
             <p className="mt-3 text-right text-xs text-slate-400">ร่างแผ่นโพยเก็บในเบราว์เซอร์นี้ · บิลที่บันทึกแล้วอยู่ในหน้ารายการบิล</p>
+            <EditCollectorDialog open={editCollectorOpen} onOpenChange={setEditCollectorOpen} dealer={dealer} collector={collector} onSaved={() => setNonce((n) => n + 1)} />
           </>
         )}
       </main>

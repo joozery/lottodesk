@@ -12,9 +12,11 @@ import { EmptyState, ErrorState } from "@/components/ui/state-panels";
 import { useRemote } from "@/hooks/use-remote";
 import { formatDate, formatDateTime, formatNumber } from "@/lib/format";
 import { defaultPeriodId } from "@/lib/period";
-import { BET_LABEL } from "@/lib/prize-calc";
+import { BET_LABEL, payoutNumbers } from "@/lib/prize-calc";
+import type { PrizeResult } from "@/lib/prize";
 import type { BetType, LayoffSheet, Lottery, NumberExposure } from "@/lib/types";
 import { fetchPeriods } from "@/services/dealers-service";
+import { fetchPrizeResult } from "@/services/results-service";
 import { createLayoff, deleteLayoff, fetchExposure, fetchTargets } from "@/services/risk-service";
 import { LayoffSheetDialog } from "./layoff-sheet-dialog";
 
@@ -30,6 +32,20 @@ function uniquePermutations(value: string) {
   }
   return [...result];
 }
+function sortedDigits(value: string) { return [...value].sort().join(""); }
+function winningRow(row: Pick<NumberExposure, "type" | "number">, lottery: Lottery, result: PrizeResult | null) {
+  if (!result) return false;
+  const p = payoutNumbers(lottery, result);
+  switch (row.type) {
+    case "top3": return row.number === p.top3;
+    case "tod3": return sortedDigits(row.number) === sortedDigits(p.top3) || p.bottom3.some((number) => sortedDigits(row.number) === sortedDigits(number));
+    case "bottom3": return p.bottom3.includes(row.number);
+    case "top2": return row.number === p.top2;
+    case "bottom2": return row.number === p.bottom2;
+    case "runTop": return p.runTop.includes(row.number);
+    case "runBottom": return p.runBottom.includes(row.number);
+  }
+}
 type Notice = { ok: boolean; text: string } | null;
 type SortKey = "type" | "number" | "total" | "laidOff" | "retained" | "excess";
 
@@ -43,12 +59,15 @@ export function LayoffPage() {
   const period = periods.find((p) => p.id === periodId);
   const limitedSet = new Set(period?.limitedNumbers ?? []);
   const exposureRemote = useRemote(`layoff-exposure-${periodId}-${nonce}`, periodId ? () => fetchExposure(periodId) : null, { keepPrevious: true });
+  const prizeRemote = useRemote(`layoff-prize-${periodId}`, periodId ? () => fetchPrizeResult(periodId) : null);
   const targetsRemote = useRemote(`layoff-targets-${nonce}`, fetchTargets);
   const exposure = exposureRemote.data;
+  const prizeResult = prizeRemote.data ?? null;
 
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<BetType | "all">("all");
   const [onlyOver, setOnlyOver] = useState(false);
+  const [onlyWinner, setOnlyWinner] = useState(false);
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [target, setTarget] = useState("");
   const [memo, setMemo] = useState("");
@@ -82,9 +101,9 @@ export function LayoffPage() {
       : sourceRows;
     return visibleRows.filter((r) => {
       const matchesSearch = !q || (todPermutations ? todPermutations.includes(r.number) : r.number.includes(q));
-      return (typeFilter === "all" || r.type === typeFilter) && matchesSearch && (!onlyOver || r.excess > 0);
+      return (typeFilter === "all" || r.type === typeFilter) && matchesSearch && (!onlyOver || r.excess > 0) && (!onlyWinner || winningRow(r, lottery, prizeResult));
     });
-  }, [exposure, search, typeFilter, onlyOver]);
+  }, [exposure, search, typeFilter, onlyOver, onlyWinner, lottery, prizeResult]);
   const maxRows = typeFilter === "all" ? MAX_ROWS : typeFilter === "runTop" || typeFilter === "runBottom" ? 10 : typeFilter === "top2" || typeFilter === "bottom2" ? 100 : 1000;
   const sortedRows = useMemo(() => [...rows].sort((a, b) => {
     const av = sortKey === "type" ? BET_LABEL[a.type] : sortKey === "number" ? a.number : a[sortKey];
@@ -181,6 +200,7 @@ export function LayoffPage() {
                   <SelectContent><SelectItem value="all">ทุกประเภท</SelectItem>{TYPE_OPTIONS.map((t) => <SelectItem key={t} value={t}>{BET_LABEL[t]}</SelectItem>)}</SelectContent>
                 </Select>
                 <label className="flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={onlyOver} onChange={(e) => setOnlyOver(e.target.checked)} className="size-4" /> เฉพาะเลขเกินวงเงิน</label>
+                <label className="flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={onlyWinner} onChange={(e) => setOnlyWinner(e.target.checked)} className="size-4 accent-emerald-600" /> เฉพาะเลขถูกรางวัล</label>
                 <Button variant="soft" className="ml-auto" onClick={() => fillExcess(exposure.rows)} disabled={excessTotal <= 0}>ใส่ยอดเกินทุกเลข</Button>
                 <Button variant="ghost" onClick={() => setAmounts({})} disabled={picked.length === 0 && Object.keys(amounts).length === 0}>ล้างที่พิมพ์</Button>
               </div>
@@ -205,10 +225,11 @@ export function LayoffPage() {
                         const bad = v.trim() !== "" && !(Number(v) > 0 && Number(v) <= r.retained);
                         const limited = limitedSet.has(r.number);
                         const over = r.over > 0;
+                        const winner = winningRow(r, lottery, prizeResult);
                         return (
-                          <tr key={rowKey(r)} className={`border-b border-slate-100 ${over ? "bg-orange-50/60" : limited ? "bg-violet-50" : ""}`}>
+                          <tr key={rowKey(r)} className={`border-b border-slate-100 ${winner ? "bg-emerald-50" : over ? "bg-orange-50/60" : limited ? "bg-violet-50" : ""}`}>
                             <td className="px-3 py-1.5 text-slate-600">{BET_LABEL[r.type]}</td>
-                            <td className="px-3 py-1.5 text-center text-base font-bold tabular-nums text-slate-900">{r.number}{limited && over && <span className="ml-1.5 rounded bg-violet-200 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-violet-800">เกินวงเงิน</span>}</td>
+                            <td className={`px-3 py-1.5 text-center text-base font-bold tabular-nums ${winner ? "text-emerald-700" : "text-slate-900"}`}>{r.number}{winner && <span className="ml-1.5 rounded bg-emerald-200 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-emerald-800">ถูกรางวัล</span>}{limited && over && <span className="ml-1.5 rounded bg-violet-200 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-violet-800">เกินวงเงิน</span>}</td>
                             <td className="px-3 py-1.5 text-right tabular-nums">{formatNumber(r.total)}</td>
                             <td className="px-3 py-1.5 text-right tabular-nums text-slate-500">{r.limit === null ? "-" : formatNumber(r.limit)}</td>
                             <td className="px-3 py-1.5 text-right tabular-nums text-slate-500">{r.laidOff ? formatNumber(r.laidOff) : "-"}</td>

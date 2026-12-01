@@ -95,7 +95,7 @@ export function WinnersTable({ result, dealers, bills, pending }: Props) {
                     <td className="whitespace-nowrap py-3 pr-3 font-medium text-slate-800">{r.bill.no}</td>
                     <td className="py-3 pr-3 text-slate-900">{r.customer}</td>
                     <td className="py-3 pr-3 text-slate-700">
-                      {r.hits.map((h) => <p key={h} className="whitespace-nowrap">{h}</p>)}
+                      {r.hits.map((h, i) => <p key={`${r.bill.id}-hit-${i}`} className="whitespace-nowrap">{h}</p>)}
                     </td>
                     <td className="py-3 pr-3 text-slate-600">{r.dealer} → {r.collector}</td>
                     <td className="py-3 pr-3 text-right"><Amount value={r.bill.amount} /></td>
