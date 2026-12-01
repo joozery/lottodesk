@@ -3,8 +3,8 @@ import { AppSetting, Bill, LayOff } from "../models";
 
 export const BET_TYPES: readonly BetType[] = ["top3", "tod3", "bottom3", "top2", "bottom2", "runTop", "runBottom"];
 
-/** โต๊ดนับเลขที่สลับหลักกันเป็นเลขเดียวกัน (561 = 615) */
-export const normNumber = (type: string, number: string) => (type === "tod3" ? [...number].sort().join("") : number);
+/** ใช้เลขตามที่คีย์จริงทุกประเภท ไม่รวมเลขโต๊ดที่สลับหลักกัน */
+export const normNumber = (_type: string, number: string) => number;
 const keyOf = (type: string, number: string) => `${type}:${normNumber(type, number)}`;
 
 /** ค่าเริ่มต้นเมื่อยังไม่เคยบันทึกวงเงิน: เลข 3 ตัวรับไม่เกิน 500 บาทต่อเลข (ตั้งค่าใหม่/ล้างได้ที่ ตั้งค่า > วงเงินรับ) */

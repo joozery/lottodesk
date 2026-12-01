@@ -193,6 +193,21 @@ function parseAutoEntry(content: string): { rows: ParsedAutoRow[]; ignored: stri
       continue;
     }
 
+    const tripleAmounts = lineText.match(/^(\d{3})\s*=\s*(\d+(?:\.\d+)?)\s*[x*]\s*(\d+(?:\.\d+)?)\s*[x*]\s*(\d+(?:\.\d+)?)$/);
+    if (tripleAmounts) {
+      const [, number, topAmount, todAmount, bottomAmount] = tripleAmounts;
+      add(number, Number(topAmount), Number(todAmount), Number(bottomAmount));
+      continue;
+    }
+
+    const pairedAmounts = lineText.match(/^(\d{2,3})\s*=\s*(\d+(?:\.\d+)?)\s*[x*]\s*(\d+(?:\.\d+)?)$/);
+    if (pairedAmounts) {
+      const [, number, first, second] = pairedAmounts;
+      if (number.length === 3) add(number, Number(first), Number(second), 0);
+      else add(number, Number(first), 0, Number(second));
+      continue;
+    }
+
     const match = lineText.match(/^(\d{2,3})\s*(?:=\s*)?(\d+(?:\.\d+)?)\s*(?:[x*]\s*(\d+(?:\.\d+)?))?$/);
     if (match) {
       addNumber(match[1], Number(match[2]), match[3] ? Number(match[3]) : undefined, lineMode);

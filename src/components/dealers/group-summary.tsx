@@ -6,6 +6,7 @@ export function GroupSummary({ summary }: { summary: Summary | null }) {
   const items = summary && [
     { label: "ยอดซื้อรวมกลุ่ม", value: summary.total.purchase, big: true },
     { label: "ยอดซื้อของลูกค้าหลัก", value: summary.total.purchase },
+    { label: "จำนวนแผ่นรวม", value: summary.total.billCount, count: true },
   ];
   return (
     <section aria-label="ยอดรวมกลุ่ม" className="rounded-xl bg-navy px-5 py-4 text-white">
@@ -14,7 +15,7 @@ export function GroupSummary({ summary }: { summary: Summary | null }) {
           {items.map((it, i) => (
             <div key={it.label} className={i > 0 ? "pl-2 sm:pl-6" : undefined}>
               <dt className="text-xs text-white/70 sm:text-sm">{it.label}</dt>
-              <dd className={`mt-0.5 font-bold tabular-nums ${it.big ? "text-lg sm:text-2xl" : "text-base sm:text-xl"}`}>{formatBaht(it.value)}</dd>
+              <dd className={`mt-0.5 font-bold tabular-nums ${it.big ? "text-lg sm:text-2xl" : "text-base sm:text-xl"}`}>{it.count ? it.value.toLocaleString("th-TH") : formatBaht(it.value)}</dd>
             </div>
           ))}
         </dl>

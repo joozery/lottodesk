@@ -3,6 +3,8 @@ import type { Bill, Dealer, Period } from "./types";
 export type PeriodMap = ReadonlyMap<string, Period>;
 
 export interface Totals {
+  /** จำนวนแผ่นโพย/บิลในขอบเขตที่สรุป */
+  billCount: number;
   /** ยอดซื้อทั้งหมด (รวมงวดรอผล) */
   purchase: number;
   /** ยอดซื้อเฉพาะงวดที่ยืนยันผลแล้ว */
@@ -17,6 +19,7 @@ export interface Totals {
 }
 
 export const EMPTY_TOTALS: Totals = {
+  billCount: 0,
   purchase: 0,
   confirmedPurchase: 0,
   pendingPurchase: 0,
@@ -28,6 +31,7 @@ export const EMPTY_TOTALS: Totals = {
 export function summarize(bills: readonly Bill[], periods: PeriodMap): Totals {
   const t = { ...EMPTY_TOTALS };
   for (const b of bills) {
+    t.billCount += 1;
     t.purchase += b.amount;
     t.outstanding += b.outstanding;
     if (periods.get(b.periodId)?.status === "confirmed") {
@@ -43,6 +47,7 @@ export function summarize(bills: readonly Bill[], periods: PeriodMap): Totals {
 
 export function addTotals(a: Totals, b: Totals): Totals {
   return {
+    billCount: a.billCount + b.billCount,
     purchase: a.purchase + b.purchase,
     confirmedPurchase: a.confirmedPurchase + b.confirmedPurchase,
     pendingPurchase: a.pendingPurchase + b.pendingPurchase,
@@ -68,4 +73,9 @@ export function collectorPurchase(collectorId: string, bills: readonly Bill[]) {
 export function dealerPurchase(dealer: Dealer, bills: readonly Bill[]) {
   const ids = new Set(dealer.collectors.map((c) => c.id));
   return bills.reduce((s, b) => (ids.has(b.collectorId) ? s + b.amount : s), 0);
+}
+
+export function dealerBillCount(dealer: Dealer, bills: readonly Bill[]) {
+  const ids = new Set(dealer.collectors.map((c) => c.id));
+  return bills.reduce((s, b) => s + (ids.has(b.collectorId) ? 1 : 0), 0);
 }

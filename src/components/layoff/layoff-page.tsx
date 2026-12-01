@@ -21,6 +21,15 @@ import { LayoffSheetDialog } from "./layoff-sheet-dialog";
 const MAX_ROWS = 300;
 const rowKey = (r: Pick<NumberExposure, "type" | "number">) => `${r.type}:${r.number}`;
 const TYPE_OPTIONS = Object.keys(BET_LABEL) as BetType[];
+function uniquePermutations(value: string) {
+  if (value.length !== 3) return [];
+  const result = new Set<string>();
+  for (let a = 0; a < value.length; a++) for (let b = 0; b < value.length; b++) for (let c = 0; c < value.length; c++) {
+    if (a === b || a === c || b === c) continue;
+    result.add(`${value[a]}${value[b]}${value[c]}`);
+  }
+  return [...result];
+}
 type Notice = { ok: boolean; text: string } | null;
 type SortKey = "type" | "number" | "total" | "laidOff" | "retained" | "excess";
 
@@ -65,7 +74,16 @@ export function LayoffPage() {
           });
         })()
       : baseRows;
-    return sourceRows.filter((r) => (typeFilter === "all" || r.type === typeFilter) && (!q || r.number.includes(q)) && (!onlyOver || r.excess > 0));
+    const todPermutations = typeFilter === "tod3" && q.length === 3 ? uniquePermutations(q) : null;
+    const visibleRows = todPermutations
+      ? todPermutations.map((number) => sourceRows.find((r) => r.type === "tod3" && r.number === number) ?? {
+          type: "tod3" as const, number, total: 0, limit: exposure?.limits.tod3 ?? null, over: 0, laidOff: 0, retained: 0, excess: 0,
+        })
+      : sourceRows;
+    return visibleRows.filter((r) => {
+      const matchesSearch = !q || (todPermutations ? todPermutations.includes(r.number) : r.number.includes(q));
+      return (typeFilter === "all" || r.type === typeFilter) && matchesSearch && (!onlyOver || r.excess > 0);
+    });
   }, [exposure, search, typeFilter, onlyOver]);
   const maxRows = typeFilter === "all" ? MAX_ROWS : typeFilter === "runTop" || typeFilter === "runBottom" ? 10 : typeFilter === "top2" || typeFilter === "bottom2" ? 100 : 1000;
   const sortedRows = useMemo(() => [...rows].sort((a, b) => {

@@ -5,7 +5,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { EmptyState } from "@/components/ui/state-panels";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { collectorPurchase, dealerPurchase } from "@/lib/calc";
+import { collectorPurchase, dealerBillCount, dealerPurchase } from "@/lib/calc";
 import { formatBaht } from "@/lib/format";
 import type { Bill, Dealer } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -73,6 +73,7 @@ export function DealerTree({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-slate-900">{d.name}</span>
                     <span className="block text-xs text-slate-500">ยอดซื้อรวม {formatBaht(dealerPurchase(d, bills))}</span>
+                    <span className="block text-xs text-slate-500">แผ่นรวม {dealerBillCount(d, bills).toLocaleString("th-TH")} แผ่น</span>
                     <span className="block text-xs text-slate-500">ลูกค้าหลัก {d.collectors.length} คน</span>
                   </span>
                   {isOpen ? <ChevronDown className="text-slate-400" /> : <ChevronRight className="text-slate-400" />}
