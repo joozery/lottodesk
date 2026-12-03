@@ -21,3 +21,42 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
 }
+
+.entry-sheet-table table {
+  font-size: 0.75rem;
+}
+
+.entry-sheet-table th,
+.entry-sheet-table td {
+  padding: 0.125rem 0.25rem;
+}
+
+@media (min-width: 640px) {
+  .entry-sheet-table > div:nth-child(3) {
+    height: auto;
+    max-height: calc(100vh - 26rem);
+  }
+}
+
+@media (min-width: 1280px) {
+  .entry-key-panel,
+  .entry-sheet-table {
+    position: fixed !important;
+  }
+
+  .entry-key-panel {
+    left: calc(580px + max(0px, (100vw - 1920px) / 2));
+    right: calc(288px + max(0px, (100vw - 1920px) / 2));
+    bottom: 0.75rem;
+  }
+
+  .entry-sheet-table {
+    left: calc(580px + max(0px, (100vw - 1920px) / 2));
+    right: calc(288px + max(0px, (100vw - 1920px) / 2));
+    top: 7.5rem;
+    bottom: auto;
+    height: auto;
+    z-index: 40;
+  }
+}
+

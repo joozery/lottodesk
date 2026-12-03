@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FocusEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowLeftRight, Keyboard, Pencil, Plus, Printer, Trash2, Upload } from "@/components/icons";
@@ -8,6 +8,7 @@ import { EditCollectorDialog } from "@/components/dealers/entity-dialogs";
 import { LotteryFilter } from "@/components/dealers/lottery-filter";
 import { TopBar } from "@/components/layout/top-bar";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -239,6 +240,9 @@ export function EntryPage() {
   const [collectorChoice, setCollectorChoice] = useState("");
   const [sheet, setSheet] = useState(0);
   const [autoText, setAutoText] = useState("");
+  const [autoEntryOpen, setAutoEntryOpen] = useState(false);
+  const [keyPanelHeight, setKeyPanelHeight] = useState(220);
+  const keyPanelRef = useRef<HTMLElement | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [entryType, setEntryType] = useState<EntryType>("3");
@@ -298,6 +302,15 @@ export function EntryPage() {
   const key = sheetKey(lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? "", sheet);
   const rows = sheets[key] ?? EMPTY_ROWS;
 
+  useEffect(() => {
+    const panel = keyPanelRef.current;
+    if (!panel) return;
+    const updateHeight = () => setKeyPanelHeight(panel.getBoundingClientRect().height);
+    updateHeight();
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [sheet]);
 
   useEffect(() => {
     if (!rows.length) return;
@@ -521,6 +534,7 @@ export function EntryPage() {
       parsed.ignored.length ? `อ่านไม่ได้ ${parsed.ignored.length} บรรทัด` : "",
     ].filter(Boolean);
     setNotice(notes.join(" · "));
+    setAutoEntryOpen(false);
   }
 
   async function readImage(file: File | undefined) {
@@ -708,7 +722,7 @@ export function EntryPage() {
   return (
     <>
       <TopBar breadcrumb={["คีย์โพยด่วน"]} />
-      <main className="mx-auto w-full max-w-[1700px] flex-1 p-3 sm:p-4">
+      <main className="mx-auto w-full max-w-[1700px] flex-1 bg-white p-3 sm:p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-3"><h1 className="text-xl font-bold text-[#102356]">คีย์โพยและรับเงิน</h1></div>
@@ -738,28 +752,6 @@ export function EntryPage() {
           </div>
         ) : (
           <>
-            <div className="mb-3 grid grid-cols-1 items-end gap-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:grid-cols-2 lg:flex lg:flex-wrap lg:gap-3">
-              {false && <label className="hidden min-w-0 flex-1 text-xs font-medium text-slate-500">เจ้ามือ
-                {dealers.length > 1 && <Select value={dealer.id} onValueChange={(id) => { setDealerChoice(id); const next = dealers.find((d) => d.id === id); setCollectorChoice(next?.collectors[0]?.id ?? ""); setSheet(0); setPaidInput(""); }}>
-                  <SelectTrigger className="mt-1" aria-label="เจ้ามือ" />
-                  <SelectContent>{dealers.map((d) => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}</SelectContent>
-                </Select>}
-              </label>}
-              <label className="hidden min-w-0 flex-1 text-xs font-medium text-slate-500">ลูกค้าหลัก / ผู้ส่งโพย
-                <Select value={collector.id} onValueChange={(id) => { setCollectorChoice(id); setSheet(0); setPaidInput(""); }}>
-                  <SelectTrigger className="mt-1" aria-label="ผู้ส่งโพย" />
-                  <SelectContent>{collectorOptions.map(({ collector: c }) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
-                </Select>
-              </label>
-              <label className="hidden min-w-0 text-xs font-medium text-slate-500 lg:w-28">แผ่นที่
-                <Select value={String(sheet)} onValueChange={(value) => setSheet(Number(value))}>
-                  <SelectTrigger className="mt-1" aria-label="แผ่นที่" />
-                  <SelectContent>{sheetNumbers.map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}</SelectContent>
-                </Select>
-              </label>
-              <div className="hidden" aria-hidden="true" />
-            </div>
-
             <div className="hidden mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
               <Button type="button" variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => setAddingCollector((value) => !value)}><Plus className="size-4" /> เพิ่มลูกค้าหลัก</Button>
               {addingCollector && <form onSubmit={(e) => { void addCollector(e); }} className="flex min-w-56 flex-1 gap-2"><Input value={newCollector} onChange={(e) => setNewCollector(e.target.value)} placeholder="ชื่อลูกค้าหลัก" aria-label="ชื่อลูกค้าหลักใหม่" /><Button type="submit" size="sm">บันทึก</Button></form>}
@@ -785,14 +777,14 @@ export function EntryPage() {
               <aside className="min-w-0 space-y-3 max-lg:order-2">
                 <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
                   <h2 className="font-bold text-[#102356]">แผ่นโพย</h2><p className="mt-0.5 text-xs text-slate-500">ลูกค้าเดียวมีหลายแผ่นได้</p>
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">{sheetNumbers.map((n) => <button key={n} type="button" onClick={() => setSheet(n)} className={`size-8 rounded-lg border text-sm font-semibold ${n === sheet ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 text-slate-700 hover:border-blue-300"}`}>{n}</button>)}<button type="button" onClick={addSheet} disabled={!open || !rows.length} className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 px-2 text-sm font-medium text-blue-600 disabled:cursor-not-allowed disabled:opacity-40"><Plus className="size-3.5" /> เพิ่มแผ่น <span className="text-[11px] text-blue-400">(+)</span></button></div>
+                   <div className="mt-2.5 grid grid-cols-3 gap-1.5">{sheetNumbers.map((n) => <button key={n} type="button" onClick={() => setSheet(n)} className={`size-7 rounded-lg border text-xs font-semibold ${n === sheet ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 text-slate-700 hover:border-blue-300"}`}>{n}</button>)}<button type="button" onClick={addSheet} disabled={!open || !rows.length} className="col-span-3 inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-blue-200 px-2 text-xs font-medium text-blue-600 disabled:cursor-not-allowed disabled:opacity-40"><Plus className="size-3" /> เพิ่มแผ่น <span className="text-[10px] text-blue-400">(+)</span></button></div>
                 </section>
               </aside>
 
               <div className="min-w-0 flex flex-col gap-3 max-lg:order-3">
-                <section className="order-2 sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-20 rounded-xl border border-slate-300 bg-slate-100 p-3 text-slate-900 shadow-sm backdrop-blur lg:bottom-3 sm:p-3.5">
-                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-bold text-[#102356]">3. คีย์เลข</h2><span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-700 shadow-sm">ระบบเลือกอัตโนมัติ: {entryType === "run" ? "วิ่ง" : `${entryType} ตัว`}</span></div>
-                  <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
+                <section ref={keyPanelRef} className="entry-key-panel order-2 fixed inset-x-3 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-40 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-slate-300 bg-slate-100 p-2 text-slate-900 shadow-lg backdrop-blur sm:inset-x-4 sm:p-2.5 xl:left-[calc(580px+max(0px,(100vw-1920px)/2))] xl:right-[calc(288px+max(0px,(100vw-1920px)/2))] xl:bottom-3">
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-bold text-[#102356]">3. คีย์เลข</h2><div className="flex items-center gap-2"><Button type="button" variant="outline" size="sm" onClick={() => setAutoEntryOpen(true)}><Plus className="size-4" /> แปลงข้อความ</Button><span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-700 shadow-sm">ระบบเลือกอัตโนมัติ: {entryType === "run" ? "วิ่ง" : `${entryType} ตัว`}</span></div></div>
+                  <div className="mt-2 rounded-lg border border-slate-200 bg-white p-2">
                     <p className="mb-2 text-xs font-semibold text-slate-700">คีย์เลขและยอดเงิน</p>
                     <form onSubmit={addEntry} onKeyDown={(e) => { if (handleShortcut(e.key)) e.preventDefault(); if (e.key === "Escape") { e.preventDefault(); clearEntry(); } }} className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(80px,1.2fr)_repeat(3,minmax(65px,0.8fr))_auto]">
                     <label className="text-xs font-medium text-slate-600">เลข<Input ref={numberRef} value={number} onChange={(e) => { const value = e.target.value.replace(/\D/g, "").slice(0, 3); setNumber(value); setEntryType(entryTypeForNumber(value)); setUseLimitedRate(limitedSet.has(value)); }} onKeyDown={(e) => moveOnEnter(e, topRef)} maxLength={3} inputMode="numeric" autoComplete="off" className={`mt-1 h-9 font-mono text-lg ${numberTone(entryType)}`} aria-label="เลข" /></label>
@@ -805,7 +797,10 @@ export function EntryPage() {
                   {limitedSet.has(number) && <div className={`mt-2 inline-flex items-center gap-2 text-xs font-medium ${useLimitedRate ? "text-red-700" : "text-slate-500"}`}><Switch checked={useLimitedRate} onCheckedChange={setUseLimitedRate} aria-label="ใช้อัตราเลขอั้น" className="data-[state=checked]:bg-red-600" /> {useLimitedRate ? "อัตราอั้น" : "จ่ายเต็ม"} <span className="font-normal text-slate-500">(เปิดอัตโนมัติ)</span></div>}
                   <div className="mt-2.5 flex flex-wrap items-center gap-4 text-xs text-slate-600"><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={reverse} onChange={(e) => setReverse(e.target.checked)} className="accent-blue-600" /> กลับเลข <span className="text-slate-400">(F9)</span></label><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={lockAmount} onChange={(e) => setLockAmount(e.target.checked)} className="accent-blue-600" /> ล็อกยอดเงิน <span className="text-slate-400">(F8)</span></label><span className="ml-auto text-slate-400">Enter เพิ่มรายการ · Tab ช่องถัดไป · Esc ล้างช่อง</span></div>
                 </section>
-                <section className="order-3 rounded-xl border border-blue-300 bg-blue-100 p-3">
+                <Dialog open={autoEntryOpen} onOpenChange={setAutoEntryOpen}>
+                  <DialogContent className="max-w-2xl">
+                    <DialogTitle>แปลงข้อความลงตาราง</DialogTitle>
+                    <DialogDescription>วางข้อความหลายบรรทัดหรืออ่านจากรูปโพย แล้วกดแปลงลงตาราง</DialogDescription>
                   <div className="mb-2 flex flex-wrap items-center gap-2">
                     <input ref={imageRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(event) => void readImage(event.target.files?.[0])} />
                     <Button type="button" variant="outline" size="sm" onClick={() => imageRef.current?.click()} disabled={!open || ocrBusy}><Upload className="size-4" /> {ocrBusy ? "กำลังอ่านรูป…" : "อ่านจากรูปภาพ"}</Button>
@@ -822,8 +817,9 @@ export function EntryPage() {
                     <p><strong>ไฟล์:</strong> <code>เลข,บน,โต๊ด,ล่าง</code></p>
                   </div>
                   <div className="mt-2 flex flex-col gap-2 sm:flex-row"><textarea value={autoText} onChange={(event) => setAutoText(event.target.value)} placeholder="วางตรงนี้" aria-label="ข้อความคีย์โพยอัตโนมัติ" className="min-h-20 min-w-0 flex-1 resize-y rounded-lg border border-blue-200 bg-white px-3 py-2 font-mono text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600" /><Button type="button" size="sm" onClick={applyAutoEntry} disabled={!open || !autoText.trim()} className="sm:self-end">แปลงลงตาราง</Button></div>
-                </section>
-                <section className="order-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                  </DialogContent>
+                </Dialog>
+                <section className="entry-sheet-table order-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" style={{ "--entry-key-height": `${keyPanelHeight + 12}px` } as CSSProperties}>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5"><div className="flex items-center gap-2"><h2 className="text-base font-bold text-blue-700">แผ่นที่ {sheet}</h2><span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">{formatNumber(rows.length)} รายการ</span></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={() => updateRows(rows.map((row) => ({ ...row, number: row.number.split("").reverse().join("") })))} disabled={!rows.length || !open}><ArrowLeftRight className="size-4" /> กลับเลข</Button><input ref={fileRef} type="file" accept=".csv,.txt,text/csv,text/plain" className="hidden" onChange={(e) => void importFile(e.target.files?.[0])} /><Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={!open}><Upload className="size-4" /> นำเข้า</Button><Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" /> พิมพ์บิล</Button><Button variant="outline" size="sm" onClick={() => void removeSheet()} disabled={!open} className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /> ล้างข้อมูลแผ่นนี้</Button></div></div>
                   <div className="max-h-[45vh] space-y-2 overflow-y-auto p-3 sm:hidden">
                     {rows.length === 0 && <p className="py-5 text-center text-sm text-slate-500">ยังไม่มีเลขในแผ่นนี้ เริ่มคีย์เลขด้านบน</p>}
@@ -837,16 +833,6 @@ export function EntryPage() {
                   <div className="grid gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2 text-sm sm:grid-cols-[auto_1fr_1fr_1fr]"><span className="font-semibold">{formatNumber(rows.length)} รายการ</span><span>บน <strong className="ml-2 text-blue-700">{money(totals.top)}</strong></span><span>โต๊ด <strong className="ml-2 text-blue-700">{money(totals.tod)}</strong></span><span>ล่าง <strong className="ml-2 text-blue-700">{money(totals.bottom)}</strong></span></div>
                 </section>
 
-                <section className="order-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-                  <h2 className="font-bold text-emerald-900">4. ตรวจยอดและรับเงินก่อนออกบิล</h2>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <div><p className="text-xs text-slate-500">ยอดเลขทั้งหมด</p><p className="text-lg font-bold tabular-nums">{money(totals.total)}</p></div>
-                    <div><p className="text-xs text-slate-500">ส่วนลด {discountPercent || 0}%</p><p className="text-lg font-bold tabular-nums">− {money(Number.isFinite(discountAmount) ? discountAmount : 0)}</p></div>
-                    <div><p className="text-xs text-slate-500">ยอดสุทธิที่ต้องจ่าย</p><p className="text-lg font-bold tabular-nums text-blue-700">{money(Number.isFinite(netAmount) ? netAmount : 0)}</p></div>
-                    <label className="text-xs font-medium text-slate-600">ลูกค้าจ่ายแล้ว (บาท)<Input type="number" min="0" max={Math.max(netAmount, 0)} step="0.01" inputMode="decimal" value={paidInput} onChange={(e) => setPaidInput(e.target.value)} placeholder="0" aria-label="ยอดที่ลูกค้าจ่ายแล้ว" className="mt-1 bg-white" /></label>
-                  </div>
-                  <p className={`mt-3 text-sm font-semibold ${remainingAmount < 0 ? "text-red-700" : "text-orange-700"}`}>ยอดคงเหลือบิลนี้: {money(Number.isFinite(remainingAmount) ? remainingAmount : 0)}</p>
-                </section>
                 <div className="order-4 flex items-center justify-end border-t border-slate-200 pt-2 text-xs text-slate-500">ระบบบันทึกแผ่นนี้อัตโนมัติเมื่อมีการแก้ไข</div>
                 {notice && <p role="status" className="order-6 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800">{notice}</p>}
               </div>
