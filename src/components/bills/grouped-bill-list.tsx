@@ -113,18 +113,21 @@ export function GroupedBillDetail({ rows, numberDiscountPercent: configuredNumbe
   }
   function downloadGroup(mode: "download" | "print" | unknown = "download") {
     const prize = rows.reduce((sum, row) => sum + row.bill.prize, 0);
+    const winnerRows = Math.ceil(winners.length / 2);
+    const summaryTop = winners.length > 0 ? 680 + 38 + winnerRows * 32 + 24 : 760;
+    const canvasHeight = Math.max(900, summaryTop + 150);
     const canvas = document.createElement("canvas");
     canvas.width = 1400;
-    canvas.height = 900;
+    canvas.height = canvasHeight;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.fillStyle = "#0b4a91";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "#ffffff";
-    ctx.fillRect(28, 28, 1344, 844);
+    ctx.fillRect(28, 28, 1344, canvasHeight - 56);
     ctx.strokeStyle = "#eab308";
     ctx.lineWidth = 6;
-    ctx.strokeRect(28, 28, 1344, 844);
+    ctx.strokeRect(28, 28, 1344, canvasHeight - 56);
     ctx.fillStyle = "#172033";
     ctx.font = "700 22px Arial";
     ctx.fillText(`วันที่ ${formatDate(first.period?.drawDate ?? "-")}`, 70, 120);
@@ -157,21 +160,21 @@ export function GroupedBillDetail({ rows, numberDiscountPercent: configuredNumbe
     });
     ctx.fillStyle = "#172033";
     ctx.font = "700 22px Arial";
-    ctx.fillText(`รวมยอดเต็ม ${formatMoney(gross)} บาท`, 70, 760);
-    ctx.fillText(`ส่วนลดเลข ${formatNumber(numberDiscountPercent)}% (${formatNumber(discountTotals.number.discount)} บาท)`, 70, 785);
-    ctx.fillText(`ส่วนลดวิ่ง ${formatNumber(runDiscountPercentShown)}% (${formatNumber(discountTotals.run.discount)} บาท)`, 70, 810);
-    ctx.fillText(`ยอดสุทธิ ${formatNumber(amount)} บาท`, 70, 835);
+    ctx.fillText(`รวมยอดเต็ม ${formatMoney(gross)} บาท`, 70, summaryTop);
+    ctx.fillText(`ส่วนลดเลข ${formatNumber(numberDiscountPercent)}% (${formatNumber(discountTotals.number.discount)} บาท)`, 70, summaryTop + 25);
+    ctx.fillText(`ส่วนลดวิ่ง ${formatNumber(runDiscountPercentShown)}% (${formatNumber(discountTotals.run.discount)} บาท)`, 70, summaryTop + 50);
+    ctx.fillText(`ยอดสุทธิ ${formatNumber(amount)} บาท`, 70, summaryTop + 75);
     ctx.fillStyle = "#172033";
-    ctx.fillText(`ยอดจ่ายรางวัล ${formatNumber(prize)} บาท`, 70, 860);
+    ctx.fillText(`ยอดจ่ายรางวัล ${formatNumber(prize)} บาท`, 70, summaryTop + 100);
     if (winners.length > 0) {
       ctx.fillStyle = "#172033";
       ctx.font = "700 22px Arial";
       ctx.fillText("ถูกรางวัล", 70, 680);
       ctx.font = "700 22px Arial";
-      winners.slice(0, 6).forEach((winner, index) => {
-        const column = index < 3 ? 70 : 690;
-        const row = index % 3;
-        ctx.fillText(`${winner.type} ${winner.number} | ${formatMoney(winner.amount)} × ${formatNumber(winner.rate)} = ${formatMoney(winner.payout)}`, column, 705 + row * 22);
+      winners.forEach((winner, index) => {
+        const column = index % 2 === 0 ? 70 : 690;
+        const row = Math.floor(index / 2);
+        ctx.fillText(`${winner.type} ${winner.number} | ${formatMoney(winner.amount)} × ${formatNumber(winner.rate)} = ${formatMoney(winner.payout)}`, column, 705 + row * 28);
       });
     }
     if (mode === "print") {

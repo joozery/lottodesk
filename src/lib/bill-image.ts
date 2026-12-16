@@ -108,6 +108,8 @@ export async function renderBillImage(view: BillView, prizeResult: PrizeResult |
   // หัวบิล
   font(600, 28);
   text("ใบรับโพย", W - PAD, PAD + 38, "right", C.muted);
+  font(700, 26);
+  text(`แผ่นที่ ${formatNumber(bill.sheet)}`, W - PAD, PAD + 78, "right", C.navy);
 
   // เลขบิล
   font(700, 64);
