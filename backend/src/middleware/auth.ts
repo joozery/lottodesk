@@ -1,16 +1,18 @@
 import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
-import { User } from "../models";
+import { CustomerAccount, User } from "../models";
 import { PERMISSION_KEYS, type Permission } from "../permissions";
 
 export interface AuthUser { id: string; name: string; email: string; role: string; permissions: Permission[] }
 export const COOKIE = "ld_token";
+export const CUSTOMER_COOKIE = "ld_customer_token";
 
 declare module "express-serve-static-core" {
-  interface Request { user?: AuthUser }
+  interface Request { user?: AuthUser; customer?: { id: string; code: string; name: string; collectorIds: string[] } }
 }
 
 export const signToken = (user: Pick<AuthUser, "id">, secret: string) => jwt.sign({ id: user.id }, secret, { expiresIn: "7d" });
+export const signCustomerToken = (account: { id: string }, secret: string) => jwt.sign({ id: account.id, kind: "customer" }, secret, { expiresIn: "7d" });
 
 /** แปลงเอกสารผู้ใช้เป็นข้อมูลที่ส่งให้หน้าเว็บ; admin ได้ทุกสิทธิ์ */
 export const toAuthUser = (u: { _id: string; name: string; email: string; role?: string | null; permissions?: string[] | null }): AuthUser => {
@@ -57,3 +59,21 @@ export const requireAdmin = (req: Request, res: Response, next: NextFunction) =>
   if (req.user?.role === "admin") { next(); return; }
   res.status(403).json({ error: "เฉพาะผู้ดูแลระบบเท่านั้น" });
 };
+
+export function requireCustomer(secret: string) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    const bearer = req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7) : undefined;
+    const token: unknown = req.cookies?.[CUSTOMER_COOKIE] ?? bearer;
+    if (typeof token !== "string") { res.status(401).json({ error: "กรุณาเข้าสู่ระบบลูกค้า" }); return; }
+    try {
+      const payload = jwt.verify(token, secret) as { id?: string; kind?: string };
+      if (payload.kind !== "customer" || !payload.id) throw new Error("invalid customer token");
+      const account = await CustomerAccount.findById(payload.id).lean();
+      if (!account || account.active === false) { res.status(401).json({ error: "บัญชีลูกค้านี้ใช้งานไม่ได้" }); return; }
+      req.customer = { id: account._id, code: account.code, name: account.name, collectorIds: account.collectorIds ?? [] };
+      next();
+    } catch {
+      res.status(401).json({ error: "เซสชันลูกค้าหมดอายุ กรุณาเข้าสู่ระบบใหม่" });
+    }
+  };
+}

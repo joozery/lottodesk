@@ -1,4 +1,125 @@
 @import "tailwindcss";
+
+/* Match the Admin content width on Customer desktop without changing the
+   shared entry panel itself. */
+@media (min-width: 1280px) {
+  main.min-h-screen:has(.customer-entry-mode) {
+    padding-left: 220px;
+  }
+}
+
+/* Customer accounts may select assigned customers, but cannot create or
+   rename them from the entry screen. */
+.customer-entry-mode button[class*="sm:w-auto"],
+.customer-entry-mode button[class*="mt-3 w-full"],
+.customer-entry-mode button[aria-label*="แก้ไข"] {
+  display: none !important;
+}
+
+.customer-entry-mode button[aria-label*="งวด"] {
+  display: none !important;
+}
+
+.customer-entry-mode section:has(kbd) {
+  display: none !important;
+}
+
+.customer-entry-mode .entry-key-panel span.ml-auto {
+  display: none !important;
+}
+
+/* Customer does not choose the limited-rate/full-payout option. */
+.customer-entry-mode .entry-key-panel > div:has(> [role="switch"]),
+.customer-entry-mode .entry-sheet-table article div:has(> [role="switch"]),
+.customer-entry-mode .entry-sheet-table td:has([role="switch"]) {
+  display: none !important;
+}
+
+.customer-entry-mode > div > aside:last-of-type section:last-child {
+  display: none !important;
+}
+
+/* The customer bill summary belongs on the customer summary tab. */
+.customer-entry-mode > div > aside:last-of-type section:nth-child(2) {
+  display: none !important;
+}
+
+@media (max-width: 1023px) {
+  .customer-entry-mode .entry-key-panel > div:first-child h2,
+  .customer-entry-mode .entry-key-panel > div:first-child button {
+    display: none !important;
+  }
+}
+
+@media (max-width: 1023px) {
+  .customer-entry-mode {
+    padding-bottom: 24rem !important;
+  }
+
+  .customer-entry-mode .entry-key-panel {
+    position: fixed !important;
+    left: 0.75rem !important;
+    right: 0.75rem !important;
+    bottom: env(safe-area-inset-bottom) !important;
+    z-index: 50 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0.35rem !important;
+    zoom: 0.82;
+  }
+
+  .customer-entry-mode .entry-key-panel input,
+  .customer-entry-mode .entry-key-panel textarea,
+  .customer-entry-mode .entry-key-panel button {
+    min-height: 2rem !important;
+    height: 2rem !important;
+  }
+
+  .customer-entry-mode .entry-key-panel form {
+    gap: 0.25rem !important;
+  }
+
+  .customer-entry-mode > div > aside:nth-of-type(2) {
+    zoom: 1;
+  }
+
+  .customer-entry-mode > div > aside:nth-of-type(2) section > div.grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+  }
+
+  .customer-entry-mode > div > aside:nth-of-type(2) section > div.grid > button:not(.col-span-3) {
+    width: 2.25rem !important;
+    height: 2.25rem !important;
+    justify-self: center;
+  }
+
+  .customer-entry-mode > div > aside:nth-of-type(2) section > div.grid > button.col-span-3 {
+    grid-column: 1 / -1 !important;
+  }
+
+  .customer-entry-mode .entry-sheet-table article {
+    padding: 0.5rem !important;
+  }
+
+  .customer-entry-mode .entry-sheet-table article .text-xl {
+    font-size: 1rem !important;
+    line-height: 1.15 !important;
+  }
+
+  .customer-entry-mode .entry-sheet-table article .text-lg {
+    font-size: 0.95rem !important;
+    line-height: 1.15 !important;
+  }
+
+  .customer-entry-mode .entry-sheet-table article button {
+    min-height: 1.75rem !important;
+    height: 1.75rem !important;
+    padding-inline: 0.5rem !important;
+    font-size: 0.75rem !important;
+  }
+
+}
+
 @import "flag-icons/css/flag-icons.min.css";
 
 :root {

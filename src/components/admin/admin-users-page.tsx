@@ -13,6 +13,7 @@ import { useRemote } from "@/hooks/use-remote";
 import { PERMISSIONS } from "@/lib/permissions";
 import { deleteUser, fetchUsers, type AdminUser } from "@/services/users-service";
 import { UserDialog } from "./user-dialog";
+import { CustomerAccountsPanel } from "./customer-accounts-panel";
 
 const labelOf = (key: string) => PERMISSIONS.find((p) => p.key === key)?.label ?? key;
 
@@ -88,6 +89,8 @@ export function AdminUsersPage() {
           </ul>
         )}
       </main>
+
+      <div className="mx-auto w-full max-w-[1200px] px-4 pb-8 sm:px-6"><CustomerAccountsPanel /></div>
 
       <UserDialog open={open} onOpenChange={setOpen} user={editing} isSelf={editing?.id === me?.id} onSaved={refresh} />
     </>

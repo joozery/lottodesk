@@ -20,6 +20,7 @@ import { formatDate, formatNumber } from "@/lib/format";
 import type { BetLine, Lottery, Period } from "@/lib/types";
 import { fetchDiscountTier } from "@/services/risk-service";
 import { autoSaveBill, createCollector, deleteBill, fetchDealers, fetchLedger, fetchPeriods } from "@/services/dealers-service";
+import { autoSaveCustomerBill, deleteCustomerBill, fetchCustomerDealers, fetchCustomerLedger, fetchCustomerPeriods } from "@/services/customer-service";
 
 type EntryType = "2" | "3" | "run";
 type EntryRow = { id: string; number: string; type: EntryType; top: number; tod: number; bottom: number; todSide?: "top" | "bottom"; useLimitedRate?: boolean };
@@ -227,10 +228,11 @@ function parseAutoEntry(content: string): { rows: ParsedAutoRow[]; ignored: stri
   return { rows, ignored };
 }
 
-export function EntryPage() {
+export function EntryPage({ customerMode = false, selectedPeriodId }: { customerMode?: boolean; selectedPeriodId?: string }) {
+  const storageKey = customerMode ? "lottodesk.customer-entry-sheets.v1" : STORAGE_KEY;
   const [nonce, setNonce] = useState(0);
-  const dealersRemote = useRemote(`entry-dealers-${nonce}`, fetchDealers);
-  const periodsRemote = useRemote(`entry-periods-${nonce}`, fetchPeriods);
+  const dealersRemote = useRemote(`entry-dealers-${nonce}-${customerMode ? "customer" : "admin"}`, customerMode ? fetchCustomerDealers : fetchDealers, { keepPrevious: true });
+  const periodsRemote = useRemote(`entry-periods-${nonce}-${customerMode ? "customer" : "admin"}`, customerMode ? fetchCustomerPeriods : fetchPeriods, { keepPrevious: true });
   const dealers = dealersRemote.data ?? [];
   const periods = periodsRemote.data ?? [];
 
@@ -270,12 +272,68 @@ export function EntryPage() {
   const rowsTableRef = useRef<HTMLDivElement>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
 
+  // Keep the existing admin entry screen in sync with customer autosaves while
+  // preserving the local draft already being edited in this browser.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") setNonce((value) => value + 1);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!customerMode) return;
+    const media = window.matchMedia("(max-width: 1023px)");
+    const applyMobilePosition = () => {
+      document.querySelectorAll<HTMLElement>(".customer-entry-mode .entry-key-panel").forEach((panel) => {
+        if (media.matches) {
+          panel.style.position = "fixed";
+          panel.style.left = "0.75rem";
+          panel.style.right = "0.75rem";
+          panel.style.bottom = "env(safe-area-inset-bottom)";
+          panel.style.top = "auto";
+        } else {
+          panel.style.removeProperty("position");
+          panel.style.removeProperty("left");
+          panel.style.removeProperty("right");
+          panel.style.removeProperty("bottom");
+          panel.style.removeProperty("top");
+        }
+      });
+    };
+    applyMobilePosition();
+    media.addEventListener("change", applyMobilePosition);
+    return () => media.removeEventListener("change", applyMobilePosition);
+  }, [customerMode, nonce]);
+
+  useEffect(() => {
+    if (!customerMode) return;
+    const root = document.querySelector<HTMLElement>(".customer-entry-mode");
+    if (!root) return;
+    const hideCustomerOnlyControls = () => {
+      root.querySelectorAll<HTMLElement>(".entry-key-panel h2").forEach((heading) => {
+        if (heading.textContent?.includes("3.") || heading.textContent?.includes("คีย์เลข")) heading.style.display = "none";
+      });
+      root.querySelectorAll<HTMLButtonElement>(".entry-key-panel button").forEach((button) => {
+        if (button.textContent?.includes("แปลงข้อความ")) button.style.display = "none";
+      });
+      root.querySelectorAll<HTMLElement>("section").forEach((section) => {
+        if (section.querySelector("kbd") || section.textContent?.includes("คำสั่งลัด")) section.style.display = "none";
+      });
+    };
+    hideCustomerOnlyControls();
+    const observer = new MutationObserver(hideCustomerOnlyControls);
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [customerMode, nonce]);
+
+
   useEffect(() => {
     let active = true;
     queueMicrotask(() => {
       if (!active) return;
       try {
-        const stored = localStorage.getItem(STORAGE_KEY);
+        const stored = localStorage.getItem(storageKey);
         if (stored) {
           const parsed = JSON.parse(stored) as SheetMap;
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -290,14 +348,21 @@ export function EntryPage() {
   }, []);
 
   const collectorOptions = dealers.flatMap((d) => d.collectors.map((collector) => ({ dealer: d, collector })));
+
+  useEffect(() => {
+    if (!customerMode || collectorChoice || collectorOptions.length === 0) return;
+    setCollectorChoice(collectorOptions[0].collector.id);
+    setSheet(1);
+  }, [customerMode, collectorChoice, collectorOptions.length]);
+
   const selectedCollector = collectorChoice ? collectorOptions.find((item) => item.collector.id === collectorChoice) : undefined;
   const dealer = selectedCollector?.dealer ?? dealers[0];
   const collector = selectedCollector?.collector ?? dealer?.collectors[0];
   const periodOptions = periods.filter((p) => p.lottery === lottery).sort((a, b) => b.drawDate.localeCompare(a.drawDate));
-  const period = periodOptions.find((p) => p.id === periodChoice) ?? preferredPeriod(periods, lottery);
+  const period = periodOptions.find((p) => p.id === (customerMode ? selectedPeriodId : periodChoice)) ?? preferredPeriod(periods, lottery);
   // โหลดบิลของงวดพร้อมกับรายการงวดเลย (ไม่รอ) — "open" ให้เซิร์ฟเวอร์เลือกงวดที่เปิดรับอยู่ให้ตรงกับ preferredPeriod
-  const ledgerRemote = useRemote(`entry-ledger-${nonce}-${lottery}-${period?.id ?? "open"}`, () => fetchLedger({ lottery, periodId: period?.id ?? "open", from: "", to: "" }));
-  const open = Boolean(period);
+  const ledgerRemote = useRemote(`entry-ledger-${nonce}-${lottery}-${period?.id ?? "open"}-${customerMode ? "customer" : "admin"}`, period ? (customerMode ? () => fetchCustomerLedger(period.id) : () => fetchLedger({ lottery, periodId: period.id, from: "", to: "" })) : null, { keepPrevious: true });
+  const open = Boolean(period) && !(customerMode && period?.status === "confirmed");
   const prefix = [lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? ""].join("|");
   const key = sheetKey(lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? "", sheet);
   const rows = sheets[key] ?? EMPTY_ROWS;
@@ -332,7 +397,9 @@ export function EntryPage() {
   const allTotals = amountsFor(allRows);
   const collectorPrefix = [lottery, period?.id ?? "", dealer?.id ?? "", collector?.id ?? ""].join("|");
   const collectorDraftRows = Object.entries(sheets).filter(([k]) => k.startsWith(`${collectorPrefix}|`)).flatMap(([, value]) => value);
-  const { data: discountTier } = useRemote("entry-discount-tier", fetchDiscountTier);
+  // Customer accounts do not have access to the internal settings API. They
+  // use the same default discount calculation without making that request.
+  const { data: discountTier } = useRemote("entry-discount-tier", customerMode ? null : fetchDiscountTier);
   // ส่วนลดตั้งต้น: ถ้าลูกค้ามีส่วนลดที่บันทึกไว้ใช้ค่านั้น ไม่เช่นนั้นคิดตามยอดบิล (เกณฑ์ตั้งได้ที่ ตั้งค่า > วงเงินรับ); พิมพ์แก้เองได้
   const discountConfig = normalizeDiscounts(discountTier ?? DEFAULT_DISCOUNT_CONFIG);
   const collectorBills = (ledgerRemote.data?.bills ?? []).filter((bill) => bill.collectorId === collector?.id && bill.periodId === period?.id);
@@ -359,7 +426,7 @@ export function EntryPage() {
     // added to the current sheet.
     let hasLocalDraft = false;
     try {
-      const stored = localStorage.getItem(STORAGE_KEY);
+      const stored = localStorage.getItem(storageKey);
       const parsed = stored ? JSON.parse(stored) as SheetMap : null;
       hasLocalDraft = Boolean(parsed && Object.prototype.hasOwnProperty.call(parsed, key));
     } catch {
@@ -434,7 +501,7 @@ export function EntryPage() {
     setSheet(next);
     clearEntry(true);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSheets));
+      localStorage.setItem(storageKey, JSON.stringify(nextSheets));
     } catch {
       // Keep the sheet in memory if browser storage is unavailable.
     }
@@ -452,11 +519,14 @@ export function EntryPage() {
     if (!window.confirm(`ล้างข้อมูลแผ่นที่ ${sheet} ใช่หรือไม่? รายการในแผ่นนี้จะถูกลบทั้งหมด แต่หมายเลขแผ่นจะยังอยู่`)) return;
     if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
     try {
-      if (bill) await deleteBill(bill.id);
+      if (bill) {
+        if (customerMode) await deleteCustomerBill(bill.id);
+        else await deleteBill(bill.id);
+      }
       const nextSheets = { ...sheets };
       nextSheets[key] = [];
       setSheets(nextSheets);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSheets));
+      localStorage.setItem(storageKey, JSON.stringify(nextSheets));
       clearEntry(true);
       setNonce((value) => value + 1);
       setNotice(`ล้างข้อมูลแผ่นที่ ${sheet} แล้ว`);
@@ -480,12 +550,12 @@ export function EntryPage() {
   if (!dealersRemote.loading && !periodsRemote.loading && !dealersRemote.error && !periodsRemote.error && (!dealer || !period)) {
     return (
       <>
-        <TopBar breadcrumb={["คีย์โพยด่วน"]} />
+        {!customerMode && <TopBar breadcrumb={["คีย์โพยด่วน"]} />}
         <main className="mx-auto w-full max-w-[1700px] flex-1 p-3 sm:p-4">
           <section className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-center">
             <h1 className="font-bold text-amber-900">ยังไม่มีข้อมูลสำหรับคีย์โพย</h1>
             <p className="mt-1 text-sm text-amber-800">{!dealer ? "กรุณาเพิ่มเจ้ามือและลูกค้าหลักก่อนเริ่มคีย์โพย" : "กรุณาสร้างงวดที่เปิดรับรายการก่อนเริ่มคีย์โพย"}</p>
-            {!dealer ? <Link href="/dealers" className="mt-4 inline-flex rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">ไปหน้าเจ้ามือและลูกค้า</Link> : <button type="button" onClick={() => setNonce((n) => n + 1)} className="mt-4 rounded-lg border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100">ตรวจสอบอีกครั้ง</button>}
+             {!dealer ? (customerMode ? <button type="button" onClick={() => setNonce((n) => n + 1)} className="mt-4 rounded-lg border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100">ตรวจสอบอีกครั้ง</button> : <Link href="/dealers" className="mt-4 inline-flex rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">ไปหน้าเจ้ามือและลูกค้า</Link>) : <button type="button" onClick={() => setNonce((n) => n + 1)} className="mt-4 rounded-lg border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100">ตรวจสอบอีกครั้ง</button>}
           </section>
         </main>
       </>
@@ -501,7 +571,7 @@ export function EntryPage() {
     // the sheet update immediately and prevents a temporary API/auth error
     // from discarding entries that the user has just keyed.
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSheets));
+      localStorage.setItem(storageKey, JSON.stringify(nextSheets));
     } catch {
       // The server remains the source of truth when browser storage is unavailable.
     }
@@ -510,7 +580,7 @@ export function EntryPage() {
     if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = window.setTimeout(() => {
       setAutoSaving(true);
-      void autoSaveBill({ collectorId: collector.id, periodId: period.id, sheet, lines: linesOfRows(next), discountPercent, numberDiscountPercent, runDiscountPercent, paidAmount })
+     void (customerMode ? autoSaveCustomerBill({ collectorId: collector.id, periodId: period.id, sheet, lines: linesOfRows(next), discountPercent, numberDiscountPercent, runDiscountPercent }) : autoSaveBill({ collectorId: collector.id, periodId: period.id, sheet, lines: linesOfRows(next), discountPercent, numberDiscountPercent, runDiscountPercent, paidAmount }))
         .then(() => {
           setNotice(`แผ่นที่ ${sheet} บันทึกอัตโนมัติแล้ว`);
         })
@@ -660,7 +730,8 @@ export function EntryPage() {
     const name = newCollector.trim();
     if (!name || !dealer) return;
     try {
-      const updated = await createCollector(dealer.id, name);
+       if (customerMode) return;
+       const updated = await createCollector(dealer.id, name);
       const created = updated.collectors.at(-1);
       if (created) { setCollectorChoice(created.id); setPaidInput(""); setSheet(0); }
       setNewCollector("");
@@ -721,8 +792,8 @@ export function EntryPage() {
 
   return (
     <>
-      <TopBar breadcrumb={["คีย์โพยด่วน"]} />
-      <main className="mx-auto w-full max-w-[1700px] flex-1 bg-white p-3 sm:p-4">
+      {!customerMode && <TopBar breadcrumb={["คีย์โพยด่วน"]} />}
+      <main className={`mx-auto w-full max-w-[1700px] flex-1 bg-white p-3 sm:p-4 ${customerMode ? "customer-entry-mode" : ""}`}>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-3"><h1 className="text-xl font-bold text-[#102356]">คีย์โพยและรับเงิน</h1></div>

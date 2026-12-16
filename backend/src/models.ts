@@ -19,6 +19,16 @@ export const User = defineModel("User", new Schema({
   active: { type: Boolean, default: true },
 }, { timestamps: true }));
 
+/** บัญชีสำหรับลูกค้าโดยเฉพาะ แยกจากบัญชีผู้ดูแล/เจ้าหน้าที่ */
+export const CustomerAccount = defineModel("CustomerAccount", new Schema({
+  _id: id(),
+  code: { type: String, required: true, unique: true, trim: true, uppercase: true },
+  name: { type: String, required: true, trim: true },
+  passwordHash: { type: String, required: true },
+  collectorIds: { type: [String], default: [] },
+  active: { type: Boolean, default: true },
+}, { timestamps: true }));
+
 const collectorSchema = new Schema({ _id: id(), name: { type: String, required: true } });
 export const Dealer = defineModel("Dealer", new Schema({
   _id: id(),

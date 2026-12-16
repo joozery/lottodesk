@@ -6,11 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { homeFor } from "@/lib/permissions";
 import { login } from "@/services/auth-service";
+import { customerLogin } from "@/services/customer-service";
 import { LoadingScreen } from "./loading-screen";
 
 export function LoginForm() {
   const router = useRouter();
   const [email, setEmail] = useState("");
+  const [mode, setMode] = useState<"staff" | "customer">("customer");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -21,6 +23,12 @@ export function LoginForm() {
     setBusy(true);
     setError("");
     try {
+      if (mode === "customer") {
+        await customerLogin(email.trim(), password);
+        setEntering(true);
+        router.replace("/customer");
+        return;
+      }
       const user = await login(email.trim(), password);
       // คงหน้า loading ไว้จนกว่าหน้าถัดไปจะขึ้น (AuthGate ใช้หน้า loading เดียวกันต่อ)
       setEntering(true);
@@ -35,16 +43,20 @@ export function LoginForm() {
     <>
     {entering && <LoadingScreen />}
     <form onSubmit={submit} className="mt-5 space-y-3">
+      <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+        <button type="button" className={`rounded-md px-3 py-2 text-sm font-medium ${mode === "staff" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500"}`} onClick={() => { setMode("staff"); setError(""); }}>Admin / เจ้าหน้าที่</button>
+        <button type="button" className={`rounded-md px-3 py-2 text-sm font-medium ${mode === "customer" ? "bg-white text-blue-700 shadow-sm" : "text-slate-500"}`} onClick={() => { setMode("customer"); setError(""); }}>ลูกค้า</button>
+      </div>
       <label className="block text-sm font-medium text-slate-700">
-        อีเมล
-        <Input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1" />
+        {mode === "customer" ? "รหัสลูกค้า" : "อีเมล"}
+        <Input type={mode === "customer" ? "text" : "email"} autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1" />
       </label>
       <label className="block text-sm font-medium text-slate-700">
         รหัสผ่าน
         <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1" />
       </label>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-2.5 text-sm text-red-700">{error}</p>}
-      <Button type="submit" className="w-full" disabled={busy}>{busy ? "กำลังเข้าสู่ระบบ..." : "เข้าสู่ระบบ"}</Button>
+      <Button type="submit" className="w-full" disabled={busy}>{busy ? "กำลังเข้าสู่ระบบ..." : mode === "customer" ? "เข้าสู่หน้าลูกค้า" : "เข้าสู่ระบบ"}</Button>
     </form>
     </>
   );

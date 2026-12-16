@@ -4,7 +4,7 @@ import express from "express";
 import helmet from "helmet";
 import mongoose from "mongoose";
 import type { Config } from "./config";
-import { requireAdmin, requireAuth, requireWrite } from "./middleware/auth";
+import { requireAdmin, requireAuth, requireCustomer, requireWrite } from "./middleware/auth";
 import { HttpError, errorHandler } from "./middleware/http";
 import { authRouter } from "./routes/auth";
 import { adminRouter } from "./routes/admin";
@@ -17,6 +17,9 @@ import { prizeResultsRouter } from "./routes/prize-results";
 import { ratesRouter } from "./routes/rates";
 import { riskRouter } from "./routes/risk";
 import { usersRouter } from "./routes/users";
+import { customerAccountsRouter } from "./routes/customer-accounts";
+import { customerAuthRouter } from "./routes/customer-auth";
+import { customerPortalRouter } from "./routes/customer-portal";
 
 export function createApp(config: Config) {
   const app = express();
@@ -31,6 +34,8 @@ export function createApp(config: Config) {
     res.json({ ok: true, db: mongoose.connection.readyState === 1 ? "connected" : "disconnected" });
   });
   api.use("/auth", authRouter(config));
+  api.use("/customer-auth", customerAuthRouter(config));
+  api.use("/customer", requireCustomer(config.JWT_SECRET), customerPortalRouter());
 
   api.use(requireAuth(config.JWT_SECRET));
   api.use("/admin", requireAdmin, adminRouter());
@@ -43,6 +48,7 @@ export function createApp(config: Config) {
   api.use("/rates", requireWrite("settings"), ratesRouter());
   api.use("/risk", requireWrite("bills", "settings", "entry"), riskRouter());
   api.use("/users", requireAdmin, usersRouter());
+  api.use("/customer-accounts", requireAdmin, customerAccountsRouter());
   api.use(() => { throw new HttpError(404, "ไม่พบ endpoint นี้"); });
 
   app.use("/api", api);
