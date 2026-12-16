@@ -19,7 +19,7 @@ async function main() {
     const grossAmount = bill.grossAmount ?? lines.reduce((sum, line) => sum + Number(line.amount || 0), 0);
     const numberGross = lines.filter((line) => line.type !== "runTop" && line.type !== "runBottom").reduce((sum, line) => sum + Number(line.amount || 0), 0);
     const runGross = grossAmount - numberGross;
-    const numberPercent = bill.specialNumberDiscountPercent ?? bill.discountPercent ?? 0;
+    const numberPercent = bill.specialDiscountPercent ?? bill.specialNumberDiscountPercent ?? bill.discountPercent ?? 0;
     const discountAmount = Math.round((numberGross * numberPercent + runGross * runPercent)) / 100;
     const amount = Math.round((grossAmount - discountAmount) * 100) / 100;
     const paidAmount = Math.max(0, Number(bill.amount || 0) - Number(bill.outstanding || 0));

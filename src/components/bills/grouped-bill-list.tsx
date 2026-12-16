@@ -10,11 +10,22 @@ import { fetchPrizeResult } from "@/services/results-service";
 
   const formatMoney = (n: number) => formatNumber(Math.round(n));
 
-function discountPercentForLine(row: BillView, type: BillView["bill"]["lines"][number]["type"], runDiscountPercent: number) {
+function numberDiscountForRow(row: BillView, configuredNumberDiscountPercent: number) {
+  // An older save could copy the blended bill discount into the explicit field.
+  // When a bill contains run bets and both values match, it is legacy data, not
+  // a deliberate group override.
+  const override = row.bill.specialDiscountPercent;
+  const hasRunLines = row.bill.lines.some((line) => line.type === "runTop" || line.type === "runBottom");
+  const isLegacyBlended = hasRunLines && override !== undefined && row.bill.discountPercent !== undefined && Math.abs(override - row.bill.discountPercent) < 0.001;
+  if (override !== undefined && !isLegacyBlended) return override;
+  return configuredNumberDiscountPercent;
+}
+
+function discountPercentForLine(row: BillView, type: BillView["bill"]["lines"][number]["type"], runDiscountPercent: number, numberDiscountPercent: number) {
   const isRun = type === "runTop" || type === "runBottom";
   return isRun
     ? row.bill.specialRunDiscountPercent ?? runDiscountPercent
-    : row.bill.specialNumberDiscountPercent ?? row.bill.discountPercent ?? 0;
+    : numberDiscountForRow(row, numberDiscountPercent);
 }
 
 export function GroupedBillList({ rows, filtered, onSelectGroup, onSelectBill }: { rows: BillView[] | null; filtered: boolean; onSelectGroup?: (rows: BillView[]) => void; onSelectBill?: (billId: string) => void }) {
@@ -36,7 +47,7 @@ export function GroupedBillList({ rows, filtered, onSelectGroup, onSelectBill }:
   return <section className="rounded-xl border border-slate-200 bg-white p-3.5"><div className="mb-2 text-xs text-slate-500">กดชื่อเพื่อกางรายการแผ่น แล้วกดรายการเพื่อดูบิลแยก</div><div className="overflow-x-auto"><table className="w-full min-w-[820px] text-sm"><thead><tr className="bg-slate-50 text-left text-slate-600"><th className="rounded-l-lg px-3 py-2.5 font-medium">ลูกค้าหลัก / งวด</th><th className="px-3 py-2.5 font-medium">ประเภทหวย</th><th className="px-3 py-2.5 text-right font-medium">จำนวนบิล</th><th className="px-3 py-2.5 text-right font-medium text-purple-700">ยอดก่อนลด</th><th className="px-3 py-2.5 text-right font-medium text-blue-700">ยอดสุทธิ</th><th className="px-3 py-2.5 text-right font-medium text-emerald-700">ยอดจ่าย</th><th className="rounded-r-lg px-3 py-2.5 text-right font-medium text-red-700">ค้างชำระ</th></tr></thead><tbody>{[...groups.entries()].map(([key, group]) => <Fragment key={key}><tr className="cursor-pointer border-b border-slate-100 hover:bg-blue-50" onClick={() => { onSelectGroup?.(group.bills); setExpanded((current) => current === key ? null : key); }}><td className="px-3 py-3"><p className="font-medium text-slate-900">{expanded === key ? "▼ " : "▶ "}{group.collector}</p><p className="text-xs text-slate-500">งวด {formatDate(group.period)} · {group.count} แผ่นโพย</p></td><td className="px-3 py-3">{lotteryLabel[group.lottery]}</td><td className="px-3 py-3 text-right tabular-nums">{formatNumber(group.count)}</td><td className="px-3 py-3 text-right tabular-nums text-purple-700">{formatMoney(group.gross)}</td><td className="px-3 py-3 text-right font-medium tabular-nums text-blue-700">{formatMoney(group.amount)}</td><td className="px-3 py-3 text-right font-medium tabular-nums text-emerald-700">{group.prize ? formatMoney(group.prize) : "-"}</td><td className="px-3 py-3 text-right tabular-nums text-red-700">{group.outstanding ? formatMoney(group.outstanding) : "-"}</td></tr>{expanded === key && group.bills.map((row) => <tr key={row.bill.id} className="cursor-pointer border-b border-slate-100 bg-slate-50 text-xs hover:bg-blue-50" onClick={() => onSelectBill?.(row.bill.id)}><td className="py-2 pl-8 pr-3"><span className="font-medium text-blue-700">แผ่นที่ {row.bill.sheet}</span><span className="text-slate-400"> · </span>{row.bill.no} · {row.collector}</td><td className="px-3 py-2">{lotteryLabel[row.bill.lottery]}</td><td className="px-3 py-2 text-right">1 บิล</td><td className="px-3 py-2 text-right text-purple-700">{formatMoney(row.bill.grossAmount ?? row.bill.amount)}</td><td className="px-3 py-2 text-right text-blue-700">{formatMoney(row.bill.amount)}</td><td className="px-3 py-2 text-right text-emerald-700">{row.bill.prize ? formatMoney(row.bill.prize) : "-"}</td><td className="px-3 py-2 text-right text-red-700">{row.bill.outstanding ? formatMoney(row.bill.outstanding) : "-"}</td></tr>)}</Fragment>)}</tbody></table></div></section>;
 }
 
-export function GroupedBillDetail({ rows, runDiscountPercent = 0 }: { rows: BillView[]; runDiscountPercent?: number }) {
+export function GroupedBillDetail({ rows, numberDiscountPercent: configuredNumberDiscountPercent, runDiscountPercent = 0 }: { rows: BillView[]; numberDiscountPercent?: number; runDiscountPercent?: number }) {
   const first = rows[0];
   const prizeResult = useRemote(`group-prize-${first?.bill.periodId ?? "none"}`, first ? () => fetchPrizeResult(first.bill.periodId) : null);
   if (!first) return null;
@@ -47,14 +58,14 @@ export function GroupedBillDetail({ rows, runDiscountPercent = 0 }: { rows: Bill
   const discountTotals = rows.reduce((totals, row) => {
     row.bill.lines.forEach((line) => {
       const isRun = line.type === "runTop" || line.type === "runBottom";
-      const percent = discountPercentForLine(row, line.type, runDiscountPercent);
+      const percent = discountPercentForLine(row, line.type, runDiscountPercent, configuredNumberDiscountPercent ?? row.bill.discountPercent ?? 0);
       const key = isRun ? "run" : "number";
       totals[key].gross += line.amount;
       totals[key].discount += line.amount * percent / 100;
     });
     return totals;
   }, { number: { gross: 0, discount: 0 }, run: { gross: 0, discount: 0 } });
-  const numberTierPercent = Math.max(0, ...rows.map((row) => row.bill.specialNumberDiscountPercent ?? row.bill.discountPercent ?? 0));
+  const numberTierPercent = Math.max(0, ...rows.map((row) => numberDiscountForRow(row, configuredNumberDiscountPercent ?? row.bill.discountPercent ?? 0)));
   const numberDiscountPercent = numberTierPercent;
   const runDiscountPercentShown = discountTotals.run.gross > 0 ? Math.round((discountTotals.run.discount / discountTotals.run.gross) * 10000) / 100 : runDiscountPercent;
   const winners = prizeResult.data ? [...rows.reduce((map, row) => {
@@ -129,7 +140,7 @@ export function GroupedBillDetail({ rows, runDiscountPercent = 0 }: { rows: Bill
     rows.forEach((row) => row.bill.lines.forEach((line) => {
       const current = totals.get(line.type) ?? { gross: 0, net: 0 };
       current.gross += line.amount;
-      current.net += line.amount * (100 - discountPercentForLine(row, line.type, runDiscountPercent)) / 100;
+       current.net += line.amount * (100 - discountPercentForLine(row, line.type, runDiscountPercent, numberDiscountPercent)) / 100;
       totals.set(line.type, current);
     }));
     ctx.font = "700 22px Arial";
@@ -148,9 +159,10 @@ export function GroupedBillDetail({ rows, runDiscountPercent = 0 }: { rows: Bill
     ctx.font = "700 22px Arial";
     ctx.fillText(`รวมยอดเต็ม ${formatMoney(gross)} บาท`, 70, 760);
     ctx.fillText(`ส่วนลดเลข ${formatNumber(numberDiscountPercent)}% (${formatNumber(discountTotals.number.discount)} บาท)`, 70, 785);
-    ctx.fillText(`ส่วนลดวิ่ง ${formatNumber(runDiscountPercentShown)}% (${formatNumber(discountTotals.run.discount)} บาท) · ยอดสุทธิ ${formatNumber(amount)} บาท`, 70, 810);
+    ctx.fillText(`ส่วนลดวิ่ง ${formatNumber(runDiscountPercentShown)}% (${formatNumber(discountTotals.run.discount)} บาท)`, 70, 810);
+    ctx.fillText(`ยอดสุทธิ ${formatNumber(amount)} บาท`, 70, 835);
     ctx.fillStyle = "#172033";
-    ctx.fillText(`ยอดจ่ายรางวัล ${formatNumber(prize)} บาท`, 70, 835);
+    ctx.fillText(`ยอดจ่ายรางวัล ${formatNumber(prize)} บาท`, 70, 860);
     if (winners.length > 0) {
       ctx.fillStyle = "#172033";
       ctx.font = "700 22px Arial";

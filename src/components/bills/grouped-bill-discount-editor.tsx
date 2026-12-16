@@ -11,8 +11,14 @@ import { updateBillDiscount } from "@/services/dealers-service";
 export function GroupedBillDiscountEditor({ rows, discountConfig, onSaved }: { rows: BillView[]; discountConfig: DiscountConfig; onSaved?: () => void }) {
   const numberGross = rows.reduce((sum, row) => sum + row.bill.lines.filter((line) => line.type !== "runTop" && line.type !== "runBottom").reduce((lineSum, line) => lineSum + line.amount, 0), 0);
   const configuredNumber = discountPercentForGross("top3", numberGross, discountConfig);
-  const currentNumber = rows.length && rows.every((row) => row.bill.specialNumberDiscountPercent !== undefined && row.bill.specialNumberDiscountPercent === rows[0].bill.specialNumberDiscountPercent)
-    ? rows[0].bill.specialNumberDiscountPercent
+  const explicitOverrides = rows.map((row) => {
+    const override = row.bill.specialDiscountPercent;
+    const hasRunLines = row.bill.lines.some((line) => line.type === "runTop" || line.type === "runBottom");
+    const isLegacyBlended = hasRunLines && override !== undefined && row.bill.discountPercent !== undefined && Math.abs(override - row.bill.discountPercent) < 0.001;
+    return isLegacyBlended ? undefined : override;
+  }).filter((percent): percent is number => typeof percent === "number");
+  const currentNumber = explicitOverrides.length === rows.length && explicitOverrides.every((percent) => percent === explicitOverrides[0])
+    ? explicitOverrides[0]
     : configuredNumber;
   const options = [...new Set([discountConfig.defaults.number, ...discountConfig.tiers.map((tier) => tier.percent), currentNumber])].filter((percent): percent is number => typeof percent === "number").sort((a, b) => a - b);
   const currentRun = discountConfig.defaults.run;
