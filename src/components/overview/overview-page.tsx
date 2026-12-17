@@ -14,10 +14,12 @@ import { ErrorState } from "@/components/ui/state-panels";
 import { useDealersData } from "@/hooks/use-dealers-data";
 import { summarize } from "@/lib/calc";
 import { formatDate, formatNumber, lotteryLabel } from "@/lib/format";
+import { periodRows } from "@/lib/report";
 import type { Activity, Bill, Dealer, Lottery, LotteryFilter as LotteryValue, Period } from "@/lib/types";
 
 const DEFAULT_RANGE = { from: "2026-10-01", to: "2026-10-16" };
 const money = (n: number) => `฿${formatNumber(n)}`;
+const formatShareNumber = (n: number) => formatNumber(Math.round(n * 100) / 100);
 
 function downloadSummary(rows: DealerRow[], label: string) {
   const quote = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
@@ -78,65 +80,135 @@ function MetricCard({ icon: Icon, label, value, detail, tone, href }: {
   );
 }
 
-function dateOffset(date: string, offset: number) {
-  const d = new Date(`${date}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + offset);
-  return d.toISOString().slice(0, 10);
-}
+type FinanceChartRow = { period: Period; income: number; expense: number; profit: number | null };
 
-function TrendChart({ bills, endDate, days, onDaysChange }: { bills: Bill[]; endDate: string; days: 7 | 14; onDaysChange: (days: 7 | 14) => void }) {
-  const points = Array.from({ length: days }, (_, i) => {
-    const date = dateOffset(endDate, i - days + 1);
-    return { date, value: bills.filter((b) => b.createdAt.slice(0, 10) === date).reduce((sum, b) => sum + b.amount, 0) };
-  });
-  const max = Math.max(1000, ...points.map((p) => p.value));
-  const ceiling = Math.ceil(max / 1000) * 1000;
-  const x = (i: number) => 42 + (i * 628) / Math.max(points.length - 1, 1);
-  const y = (value: number) => 158 - (value / ceiling) * 130;
-  const line = points.map((p, i) => `${i ? "L" : "M"} ${x(i)} ${y(p.value)}`).join(" ");
-  const area = `${line} L ${x(points.length - 1)} 158 L ${x(0)} 158 Z`;
-  const ticks = [ceiling, ceiling / 2, 0];
+function PeriodFinanceChart({ rows, actual = false }: { rows: FinanceChartRow[]; actual?: boolean }) {
+  const width = Math.max(640, rows.length * 82);
+  const top = 18;
+  const bottom = 178;
+  const height = bottom - top;
+  const maxPositive = Math.max(1, ...rows.flatMap((row) => [row.income, row.expense, row.profit && row.profit > 0 ? row.profit : 0]));
+  const maxNegative = Math.max(0, ...rows.map((row) => row.profit !== null && row.profit < 0 ? Math.abs(row.profit) : 0));
+  const scale = (maxPositive + maxNegative) || 1;
+  const baseline = top + (maxPositive / scale) * height;
+  const valueY = (value: number) => value >= 0 ? baseline - (value / scale) * height : baseline;
+  const valueHeight = (value: number) => Math.abs(value) / scale * height;
+  const groupWidth = width / Math.max(rows.length, 1);
+  const barWidth = Math.min(18, groupWidth / 5);
+  const colors = { purchase: "#2563eb", prize: "#dc2626", profit: "#059669" };
 
   return (
     <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-100 sm:p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-[#102356]">แนวโน้มยอดขาย</h2>
-          <p className="mt-0.5 text-xs text-slate-500">ยอดซื้อรายวันจากบิลในช่วงที่เลือก</p>
+          <h2 className="text-base font-bold text-[#102356]">{actual ? "รายรับ–รายจ่าย–กำไรจริงแยกตามงวด" : "รายรับ–รายจ่าย–กำไรแยกตามงวด"}</h2>
+          <p className="mt-0.5 text-xs text-slate-500">{actual ? "รายรับ/รายจ่ายจากรายการรับ–จ่ายเงินจริง · กำไร = รายรับจริง − รายจ่ายจริง" : "รายรับ = ยอดซื้อ · รายจ่าย = เงินรางวัล · กำไร = ยอดซื้อ − เงินรางวัล"}</p>
         </div>
-        <label className="flex items-center gap-2 text-xs text-slate-500">
-          <span className="size-2.5 rounded-full bg-blue-600" /> ยอดขาย
-          <select value={days} onChange={(e) => onDaysChange(Number(e.target.value) as 7 | 14)} aria-label="ช่วงกราฟ" className="ml-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600">
-            <option value={7}>7 วัน</option>
-            <option value={14}>14 วัน</option>
-          </select>
-        </label>
+        <div className="flex flex-wrap gap-3 text-xs text-slate-500">
+          <span><i className="mr-1.5 inline-block size-2.5 rounded-sm bg-blue-600" />รายรับ</span>
+          <span><i className="mr-1.5 inline-block size-2.5 rounded-sm bg-red-600" />รายจ่าย</span>
+          <span><i className="mr-1.5 inline-block size-2.5 rounded-sm bg-emerald-600" />กำไร</span>
+        </div>
       </div>
-      <div className="w-full overflow-hidden">
-        <svg viewBox="0 0 700 198" role="img" aria-label={`กราฟยอดขาย ${days} วันล่าสุด`} className="h-[210px] w-full" preserveAspectRatio="none">
-          <defs>
-            <linearGradient id="overview-trend-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.24" />
-              <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.02" />
-            </linearGradient>
-          </defs>
-          {ticks.map((tick) => (
-            <g key={tick}>
-              <line x1="42" x2="680" y1={y(tick)} y2={y(tick)} stroke="#e2e8f0" strokeWidth="1" />
-              <text x="35" y={y(tick) + 4} textAnchor="end" fill="#64748b" fontSize="11">{formatNumber(tick)}</text>
-            </g>
-          ))}
-          {points.map((point, i) => <line key={point.date} x1={x(i)} x2={x(i)} y1="28" y2="158" stroke="#e9eff7" strokeWidth="1" />)}
-          <path d={area} fill="url(#overview-trend-fill)" />
-          <path d={line} fill="none" stroke="#0860ed" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-          {points.map((point, i) => <circle key={point.date} cx={x(i)} cy={y(point.value)} r="4.5" fill="#0860ed" stroke="white" strokeWidth="2" />)}
-          {points.map((point, i) => (days === 7 || i % 2 === 0 || i === points.length - 1) && (
-            <text key={point.date} x={x(i)} y="182" textAnchor="middle" fill="#64748b" fontSize="11">
-              {new Date(`${point.date}T00:00:00Z`).toLocaleDateString("th-TH", { day: "numeric", month: "short", timeZone: "UTC" })}
-            </text>
-          ))}
-        </svg>
+      {rows.length === 0 ? <p className="py-14 text-center text-sm text-slate-500">{actual ? "ยังไม่มีรายการรับ–จ่ายเงินจริงที่ผูกกับงวดในช่วงที่เลือก" : "ยังไม่มียอดขายในช่วงที่เลือก"}</p> : (
+        <div className="overflow-x-auto">
+          <svg viewBox={`0 0 ${width} 190`} role="img" aria-label="กราฟรายรับ รายจ่าย และกำไรแยกตามงวด" className="h-[220px] min-w-full" preserveAspectRatio="none">
+            <line x1="24" x2={width - 16} y1={baseline} y2={baseline} stroke="#cbd5e1" strokeWidth="1" />
+            {rows.map((row, index) => {
+              const center = groupWidth * index + groupWidth / 2;
+              const values = [
+                { key: "purchase", label: "รายรับ", value: row.income, color: colors.purchase },
+                { key: "prize", label: "รายจ่าย", value: row.expense, color: colors.prize },
+                { key: "profit", label: "กำไร", value: row.profit, color: colors.profit },
+              ] as const;
+              return (
+                <g key={row.period.id}>
+                  <line x1={center} x2={center} y1={top} y2={bottom} stroke="#f1f5f9" strokeWidth="1" />
+                  {values.map((item, barIndex) => {
+                    if (item.value === null) return null;
+                    const x = center + (barIndex - 1) * (barWidth + 3) - barWidth / 2;
+                    const y = valueY(item.value);
+                    const h = valueHeight(item.value);
+                    return <rect key={item.key} x={x} y={item.value >= 0 ? y : baseline} width={barWidth} height={Math.max(h, 1)} rx="2" fill={item.color}><title>{`${formatDate(row.period.drawDate)} · ${item.label}: ${formatNumber(item.value)} บาท`}</title></rect>;
+                  })}
+                </g>
+              );
+            })}
+          </svg>
+          <div className="grid min-w-[640px]" style={{ gridTemplateColumns: `repeat(${rows.length}, minmax(0, 1fr))` }}>
+            {rows.map((row) => (
+              <div key={row.period.id} className="text-center text-[11px] leading-5">
+                <p className="text-slate-500">{formatDate(row.period.drawDate)}{row.profit === null && <span className="ml-1 text-[10px] text-slate-400">(รอผล)</span>}</p>
+                <p className="text-blue-600">รายรับ {formatNumber(row.income)}</p>
+                <p className="text-red-600">รายจ่าย {formatNumber(row.expense)}</p>
+                <p className={row.profit === null ? "text-slate-400" : "text-emerald-600"}>กำไร {row.profit === null ? "รอผล" : formatNumber(row.profit)}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ProfitShareTable({ rows }: { rows: Array<FinanceChartRow & { systemProfit: number }> }) {
+  const totals = rows.reduce((sum, row) => ({
+    systemProfit: sum.systemProfit + row.systemProfit,
+    actualProfit: sum.actualProfit + (row.profit ?? 0),
+  }), { systemProfit: 0, actualProfit: 0 });
+  const systemNat = totals.systemProfit * 0.7;
+  const systemOat = totals.systemProfit * 0.3;
+  const actualNat = totals.actualProfit * 0.7;
+  const actualOat = totals.actualProfit * 0.3;
+
+  return (
+    <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-100 sm:p-5">
+      <div className="mb-4">
+        <h2 className="text-base font-bold text-[#102356]">แบ่งกำไรรายงวด</h2>
+        <p className="mt-0.5 text-xs text-slate-500">นัท 70% · โอ๊ต 30%</p>
       </div>
+      {rows.length === 0 ? <p className="py-8 text-center text-sm text-slate-500">ยังไม่มีงวดที่ยืนยันผล</p> : (
+        <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full min-w-[900px] text-sm">
+            <thead>
+              <tr className="text-left text-xs font-semibold text-slate-600">
+                <th rowSpan={2} className="border-b border-slate-200 bg-slate-50 px-3 py-2.5">งวด</th>
+                <th colSpan={3} className="border-b border-blue-200 bg-blue-50 px-3 py-2.5 text-center text-blue-800">กำไรจากระบบ</th>
+                <th colSpan={3} className="border-b border-emerald-200 bg-emerald-50 px-3 py-2.5 text-center text-emerald-800">กำไรจริงที่ได้รับ</th>
+              </tr>
+              <tr className="text-xs font-medium text-slate-500">
+                <th className="bg-blue-50/50 px-3 py-2 text-right">กำไร</th><th className="bg-blue-50/50 px-3 py-2 text-right">นัท 70%</th><th className="bg-blue-50/50 px-3 py-2 text-right">โอ๊ต 30%</th>
+                <th className="bg-emerald-50/50 px-3 py-2 text-right">กำไร</th><th className="bg-emerald-50/50 px-3 py-2 text-right">นัท 70%</th><th className="bg-emerald-50/50 px-3 py-2 text-right">โอ๊ต 30%</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map((row) => {
+                const actualProfit = row.profit ?? 0;
+                return <tr key={row.period.id}>
+                  <td className="px-3 py-2.5 font-medium text-slate-700">{formatDate(row.period.drawDate)}</td>
+                  <td className="bg-blue-50/30 px-3 py-2.5 text-right tabular-nums text-blue-700">{formatShareNumber(row.systemProfit)}</td>
+                  <td className="bg-blue-50/30 px-3 py-2.5 text-right tabular-nums text-blue-700">{formatShareNumber(row.systemProfit * 0.7)}</td>
+                  <td className="bg-blue-50/30 px-3 py-2.5 text-right tabular-nums text-blue-700">{formatShareNumber(row.systemProfit * 0.3)}</td>
+                  <td className="bg-emerald-50/30 px-3 py-2.5 text-right tabular-nums text-emerald-700">{formatShareNumber(actualProfit)}</td>
+                  <td className="bg-emerald-50/30 px-3 py-2.5 text-right tabular-nums text-emerald-700">{formatShareNumber(actualProfit * 0.7)}</td>
+                  <td className="bg-emerald-50/30 px-3 py-2.5 text-right tabular-nums text-emerald-700">{formatShareNumber(actualProfit * 0.3)}</td>
+                </tr>;
+              })}
+            </tbody>
+            <tfoot>
+              <tr className="font-semibold">
+                <td className="bg-slate-50 px-3 py-2.5">รวม</td>
+                <td className="bg-blue-100 px-3 py-2.5 text-right tabular-nums text-blue-800">{formatShareNumber(totals.systemProfit)}</td>
+                <td className="bg-blue-100 px-3 py-2.5 text-right tabular-nums text-blue-800">{formatShareNumber(systemNat)}</td>
+                <td className="bg-blue-100 px-3 py-2.5 text-right tabular-nums text-blue-800">{formatShareNumber(systemOat)}</td>
+                <td className="bg-emerald-100 px-3 py-2.5 text-right tabular-nums text-emerald-800">{formatShareNumber(totals.actualProfit)}</td>
+                <td className="bg-emerald-100 px-3 py-2.5 text-right tabular-nums text-emerald-800">{formatShareNumber(actualNat)}</td>
+                <td className="bg-emerald-100 px-3 py-2.5 text-right tabular-nums text-emerald-800">{formatShareNumber(actualOat)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
     </section>
   );
 }
@@ -242,7 +314,6 @@ export function OverviewPage() {
   const [lottery, setLottery] = useState<LotteryValue>("all");
   const [range, setRange] = useState(DEFAULT_RANGE);
   const [dealerId, setDealerId] = useState("all");
-  const [chartDays, setChartDays] = useState<7 | 14>(7);
   const [query, setQuery] = useState("");
   const [nonce, setNonce] = useState(0);
 
@@ -259,6 +330,20 @@ export function OverviewPage() {
     return a.at.slice(0, 10) >= range.from && a.at.slice(0, 10) <= range.to;
   });
   const totals = summarize(bills, periods);
+  const financeRows: FinanceChartRow[] = periodRows(bills, [...periods.values()], periods).map((row) => ({
+    period: row.period,
+    income: row.totals.confirmedPurchase,
+    expense: row.totals.prize,
+    profit: row.profit,
+  }));
+  const actualFinanceRows: FinanceChartRow[] = [...periods.values()].map((period) => {
+    const mine = payments.filter((payment) => payment.periodId === period.id);
+    const income = mine.filter((payment) => payment.direction === "in").reduce((sum, payment) => sum + payment.amount, 0);
+    const expense = mine.filter((payment) => payment.direction === "out").reduce((sum, payment) => sum + payment.amount, 0);
+    return { period, income, expense, profit: income - expense };
+  }).filter((row) => row.income > 0 || row.expense > 0).sort((a, b) => a.period.drawDate.localeCompare(b.period.drawDate));
+  const actualByPeriod = new Map(actualFinanceRows.map((row) => [row.period.id, row.profit ?? 0]));
+  const shareRows = financeRows.filter((row): row is FinanceChartRow & { profit: number } => row.profit !== null).map((row) => ({ ...row, systemProfit: row.profit, profit: actualByPeriod.get(row.period.id) ?? 0 }));
   const paid = payments.filter((p) => p.direction === "in").reduce((sum, p) => sum + p.amount, 0);
   const dealerRows: DealerRow[] = (selectedDealer ? [selectedDealer] : data.dealers ?? []).map((dealer: Dealer) => {
     const ids = new Set(dealer.collectors.map((c) => c.id));
@@ -308,10 +393,12 @@ export function OverviewPage() {
               <MetricCard icon={Clock3} label="ค้างชำระ" value={money(totals.outstanding)} detail={`${formatNumber(bills.filter((b) => b.outstanding > 0).length)} บิลค้างชำระ`} tone="orange" href="/payments" />
               <MetricCard icon={Trophy} label="รางวัลที่ยืนยันแล้ว" value={money(totals.prize)} detail={`ยอดซื้อที่ยืนยันผล ${money(totals.confirmedPurchase)}`} tone="navy" href="/results" />
             </div>
-            <div className="grid grid-cols-[minmax(0,1fr)] items-stretch gap-4 xl:grid-cols-3">
-              <div className="min-w-0 xl:col-span-2"><TrendChart bills={bills} endDate={range.to} days={chartDays} onDaysChange={setChartDays} /></div>
+            <div>
               <LotterySummary bills={bills} periods={periods} label={periodLabel} />
             </div>
+            <PeriodFinanceChart rows={financeRows} />
+            <PeriodFinanceChart rows={actualFinanceRows} actual />
+            <ProfitShareTable rows={shareRows} />
             <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-3">
               <div className="min-w-0 xl:col-span-2"><DealerTable rows={dealerRows} query={query} onQueryChange={setQuery} /></div>
               <RecentActivity activities={activities} />

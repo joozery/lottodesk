@@ -15,7 +15,7 @@ import type { LotteryFilter as LotteryValue } from "@/lib/types";
 import { CollectorProfile } from "./collector-profile";
 import { CustomerTabs } from "./customer-tabs";
 import { DealerTree } from "./dealer-tree";
-import { AddCollectorDialog, AddDealerDialog, EditCollectorDialog } from "./entity-dialogs";
+import { AddCollectorDialog, EditCollectorDialog } from "./entity-dialogs";
 import { FinancialSummaryCards } from "./financial-summary-cards";
 import { GroupSummary } from "./group-summary";
 import { LotteryFilter } from "./lottery-filter";
@@ -38,7 +38,6 @@ export function DealersCustomersPage() {
 
   const [treeOpen, setTreeOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const [dealerOpen, setDealerOpen] = useState(false);
   const [collectorOpen, setCollectorOpen] = useState(false);
 
   const data = useDealersData(nonce, (all) => {
@@ -117,7 +116,6 @@ export function DealersCustomersPage() {
               <p className="mt-0.5 text-sm text-slate-500">จัดการเจ้ามือและลูกค้า แยกตามประเภทหวยและงวด</p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={() => setDealerOpen(true)}><Plus /> เพิ่มเจ้ามือ</Button>
               <Button variant="outline" onClick={() => setCollectorOpen(true)} disabled={!selection && !emptyDealer}><Plus /> เพิ่มผู้รวบรวมโพย</Button>
               <Button asChild><Link href="/entry"><Plus /> คีย์โพยใหม่</Link></Button>
             </div>
@@ -186,7 +184,6 @@ export function DealersCustomersPage() {
         </SheetContent>
       </Sheet>
 
-      <AddDealerDialog open={dealerOpen} onOpenChange={setDealerOpen} onSaved={refresh} />
       {(selection ?? emptyDealer) && <AddCollectorDialog open={collectorOpen} onOpenChange={setCollectorOpen} dealer={(selection?.dealer ?? emptyDealer)!} onSaved={refresh} />}
       {selection && (
         <>

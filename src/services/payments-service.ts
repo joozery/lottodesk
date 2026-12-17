@@ -17,10 +17,12 @@ export const fetchPayments = (filter: PaymentFilter) =>
 export const fetchOutstanding = () => api<Record<string, number>>("/payments/outstanding");
 
 /** บันทึกรับ–จ่าย (รับจากลูกค้า = ตัดยอดค้างบิลเก่าสุดก่อน); throw เมื่อบันทึกไม่สำเร็จ */
-export async function savePayment(payment: Omit<Payment, "id" | "at" | "recorded" | "periodId">): Promise<{ persisted: true; payment: Payment }> {
+type PaymentInput = Omit<Payment, "id" | "at" | "recorded" | "periodId"> & { periodId: string | null };
+
+export async function savePayment(payment: PaymentInput): Promise<{ persisted: true; payment: Payment }> {
   const saved = await api<Payment>("/payments", {
     method: "POST",
-    body: { collectorId: payment.collectorId, lottery: payment.lottery, direction: payment.direction, amount: payment.amount, note: payment.note, billId: payment.billId ?? null },
+    body: { collectorId: payment.collectorId, periodId: payment.periodId ?? "", lottery: payment.lottery, direction: payment.direction, amount: payment.amount, note: payment.note, billId: payment.billId ?? null },
   });
   return { persisted: true, payment: saved };
 }

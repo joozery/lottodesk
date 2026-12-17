@@ -27,6 +27,7 @@ interface Props {
   /** ยอดค้างชำระของลูกค้าแต่ละราย (รวมทุกงวด) */
   outstanding: Record<string, number>;
   defaults: PaymentDefaults;
+  periodId: string | null;
   lottery: Lottery;
   onSaved: (payment: Payment) => void;
 }
@@ -49,7 +50,7 @@ export function PaymentDialog({ open, onOpenChange, ...body }: Props) {
   );
 }
 
-function PaymentForm({ direction, dealers, defaults, lottery, onSaved, onClose }: Omit<Props, "open" | "onOpenChange" | "outstanding"> & { onClose: () => void }) {
+function PaymentForm({ direction, dealers, defaults, periodId, lottery, onSaved, onClose }: Omit<Props, "open" | "onOpenChange" | "outstanding"> & { onClose: () => void }) {
   const initialDealer = dealers.find((d) => d.collectors.some((c) => c.id === defaults.collectorId)) ?? dealers[0];
   const [dealerId, setDealerId] = useState(initialDealer.id);
   const [collectorId, setCollectorId] = useState(
@@ -82,6 +83,7 @@ function PaymentForm({ direction, dealers, defaults, lottery, onSaved, onClose }
       const { persisted, payment } = await savePayment({
         collectorId: collector.id,
         billId: defaults.billId ?? null,
+        periodId,
         lottery: lotteryValue,
         direction,
         amount: value,

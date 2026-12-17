@@ -9,6 +9,7 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const listQuery = z.object({ lottery: z.enum(["all", "thai", "lao"]).default("all"), from: day, to: day });
 const createBody = z.object({
   collectorId: z.string().min(1),
+  periodId: z.string().default(""),
   lottery: z.enum(["thai", "lao"]),
   direction: z.enum(["in", "out"]),
   amount: z.number().positive("จำนวนเงินต้องมากกว่า 0").max(100_000_000),
@@ -46,7 +47,7 @@ export function paymentsRouter() {
       if (body.billId) await applyReceiptByBill(body.billId, body.amount, body.collectorId);
       else await applyReceiptByCollector(body.collectorId, body.amount);
     }
-    const payment = await Payment.create({ ...body, periodId: "", recorded: true });
+    const payment = await Payment.create({ ...body, recorded: true });
     res.status(201).json(pubPayment(payment.toObject()));
   });
 

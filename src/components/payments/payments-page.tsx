@@ -173,6 +173,7 @@ export function PaymentsPage() {
           dealers={dealers}
           outstanding={outstanding.data}
           defaults={dialog.defaults}
+          periodId={periodId === "all" ? null : periodId}
           lottery={lottery === "all" ? "thai" : lottery}
           onSaved={saved}
         />
