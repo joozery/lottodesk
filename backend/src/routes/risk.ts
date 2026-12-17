@@ -77,6 +77,36 @@ export function riskRouter() {
     res.status(201).json(pubLayoff(sheet.toObject()));
   });
 
+  r.put("/layoffs/:id", async (req, res) => {
+    const body = parse(layoffBody, req.body);
+    const existing = await LayOff.findById(req.params.id).lean();
+    if (!existing) throw new HttpError(404, "ไม่พบแผ่นตีออก");
+    if (existing.periodId !== body.periodId) throw new HttpError(400, "งวดของแผ่นตีออกไม่ตรงกัน");
+    const period = await Period.findById(body.periodId).lean();
+    if (!period) throw new HttpError(400, "ไม่พบงวด");
+    const merged = new Map<string, { type: (typeof body.lines)[number]["type"]; number: string; amount: number }>();
+    for (const l of body.lines) {
+      if (l.number.length !== DIGITS[l.type]) throw new HttpError(400, `เลข ${l.number} ไม่ตรงกับประเภทที่เลือก`);
+      const number = normNumber(l.type, l.number);
+      const k = `${l.type}:${number}`;
+      const cur = merged.get(k);
+      if (cur) cur.amount += l.amount; else merged.set(k, { type: l.type, number, amount: l.amount });
+    }
+    const exposure = await computeExposure(body.periodId);
+    const oldByKey = new Map(existing.lines.map((l) => [`${l.type}:${normNumber(l.type, l.number)}`, l.amount]));
+    const byKey = new Map(exposure.rows.map((x) => [`${x.type}:${x.number}`, x]));
+    for (const [k, l] of merged) {
+      const row = byKey.get(k);
+      const available = (row?.retained ?? 0) + (oldByKey.get(k) ?? 0);
+      if (!row || l.amount > available + 1e-9) throw new HttpError(400, `ตีออกเลข ${l.number} เกินยอดที่ซื้อ (คงเหลือ ${available} บาท)`);
+    }
+    const lines = [...merged.values()];
+    const total = Math.round(lines.reduce((s, l) => s + l.amount, 0) * 100) / 100;
+    const sheet = await LayOff.findByIdAndUpdate(req.params.id, { lines, target: body.target, note: body.note, total }, { new: true }).lean();
+    if (!sheet) throw new HttpError(404, "ไม่พบแผ่นตีออก");
+    res.json(pubLayoff(sheet));
+  });
+
   r.delete("/layoffs/:id", async (req, res) => {
     const gone = await LayOff.findByIdAndDelete(req.params.id);
     if (!gone) throw new HttpError(404, "ไม่พบแผ่นตีออก");

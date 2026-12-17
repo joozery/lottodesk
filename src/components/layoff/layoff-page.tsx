@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { LotteryFilter } from "@/components/dealers/lottery-filter";
-import { Info, Search, Trash2 } from "@/components/icons";
+import { Check, Info, Pencil, Search, Trash2, X } from "@/components/icons";
 import { TopBar } from "@/components/layout/top-bar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +17,7 @@ import type { PrizeResult } from "@/lib/prize";
 import type { BetType, LayoffSheet, Lottery, NumberExposure } from "@/lib/types";
 import { fetchPeriods } from "@/services/dealers-service";
 import { fetchPrizeResult } from "@/services/results-service";
-import { createLayoff, deleteLayoff, fetchExposure, fetchTargets } from "@/services/risk-service";
+import { createLayoff, deleteLayoff, fetchExposure, fetchTargets, updateLayoff } from "@/services/risk-service";
 import { LayoffSheetDialog } from "./layoff-sheet-dialog";
 
 const MAX_ROWS = 300;
@@ -78,6 +78,7 @@ export function LayoffPage() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const [viewing, setViewing] = useState<LayoffSheet | null>(null);
+  const [editingSheetId, setEditingSheetId] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>("excess");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
 
@@ -129,7 +130,9 @@ export function LayoffPage() {
     const n = Number(amounts[rowKey(r)]);
     return amounts[rowKey(r)]?.trim() && Number.isFinite(n) && n > 0 ? [{ row: r, amount: n }] : [];
   });
-  const tooMuch = picked.filter((p) => p.amount > p.row.retained);
+  const editingSheet = exposure?.sheets.find((sheet) => sheet.id === editingSheetId);
+  const originalAmounts = new Map(editingSheet?.lines.map((line) => [rowKey(line), line.amount]) ?? []);
+  const tooMuch = picked.filter((p) => p.amount > p.row.retained + (originalAmounts.get(rowKey(p.row)) ?? 0));
   const pickedTotal = picked.reduce((s, p) => s + p.amount, 0);
   const overCount = (exposure?.rows ?? []).filter((r) => r.excess > 0).length;
   const excessTotal = (exposure?.rows ?? []).reduce((s, r) => s + r.excess, 0);
@@ -151,6 +154,41 @@ export function LayoffPage() {
       setNotice({ ok: true, text: `สร้างแผ่นตีออก ${sheet.no} แล้ว` });
     } catch (e) {
       setNotice({ ok: false, text: e instanceof Error ? e.message : "สร้างแผ่นตีออกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function startEdit(sheet: LayoffSheet) {
+    setEditingSheetId(sheet.id);
+    setAmounts(Object.fromEntries(sheet.lines.map((line) => [rowKey(line), String(line.amount)])));
+    setTarget(sheet.target);
+    setMemo(sheet.note);
+    setNotice(null);
+  }
+
+  function cancelEdit() {
+    setEditingSheetId(null);
+    setAmounts({});
+    setTarget("");
+    setMemo("");
+    setNotice(null);
+  }
+
+  async function saveEdit(sheet: LayoffSheet) {
+    if (!periodId || !picked.length || tooMuch.length) return;
+    setSaving(true);
+    try {
+      const updated = await updateLayoff(sheet.id, { periodId, target, note: memo, lines: picked.map((p) => ({ type: p.row.type, number: p.row.number, amount: p.amount })) });
+      setEditingSheetId(null);
+      setAmounts({});
+      setTarget("");
+      setMemo("");
+      setNonce((n) => n + 1);
+      setViewing(updated);
+      setNotice({ ok: true, text: `บันทึกแผ่นตีออก ${updated.no} แล้ว` });
+    } catch (e) {
+      setNotice({ ok: false, text: e instanceof Error ? e.message : "บันทึกแผ่นตีออกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" });
     } finally {
       setSaving(false);
     }
@@ -233,7 +271,7 @@ export function LayoffPage() {
                         return (
                           <tr key={rowKey(r)} className={`border-b border-slate-100 ${winner ? "bg-emerald-50" : over ? "bg-orange-50/60" : limited ? "bg-violet-50" : ""}`}>
                             <td className="px-3 py-1.5 text-slate-600">{BET_LABEL[r.type]}</td>
-                            <td className={`px-3 py-1.5 text-center text-base font-bold tabular-nums ${winner ? "text-emerald-700" : "text-slate-900"}`}>{r.number}{winner && <span className="ml-1.5 rounded bg-emerald-200 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-emerald-800">ถูกรางวัล</span>}{limited && over && <span className="ml-1.5 rounded bg-violet-200 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-violet-800">เกินวงเงิน</span>}</td>
+                            <td className={`px-3 py-1.5 text-center text-base font-bold tabular-nums ${winner ? "text-emerald-700" : "text-slate-900"}`}>{r.number}{winner && <span className="ml-1.5 rounded bg-emerald-200 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-emerald-800">ถูกรางวัล</span>}{limited && over && <span className="ml-1.5 rounded bg-violet-200 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-violet-800">เลขอั้น</span>}</td>
                             <td className="px-3 py-1.5 text-right tabular-nums">{formatNumber(r.total)}</td>
                             <td className="px-3 py-1.5 text-right tabular-nums text-slate-500">{r.limit === null ? "-" : formatNumber(r.limit)}</td>
                             <td className="px-3 py-1.5 text-right tabular-nums text-slate-500">{r.laidOff ? formatNumber(r.laidOff) : "-"}</td>
@@ -267,7 +305,7 @@ export function LayoffPage() {
                 </label>
               </div>
               <div className="mt-4 flex flex-wrap items-center gap-3">
-                <Button onClick={() => void submit()} disabled={picked.length === 0 || tooMuch.length > 0 || saving}>{saving ? "กำลังสร้าง..." : "สร้างแผ่นตีออก"}</Button>
+                <Button onClick={() => void submit()} disabled={picked.length === 0 || tooMuch.length > 0 || saving || editingSheetId !== null}>{saving ? "กำลังสร้าง..." : "สร้างแผ่นตีออก"}</Button>
                 <span className="text-sm text-slate-600">{picked.length ? `${formatNumber(picked.length)} เลข · รวม ${formatNumber(pickedTotal)} บาท` : "พิมพ์ยอดตีออกในช่อง ตีออกครั้งนี้ ของเลขที่ต้องการ"}</span>
                 {tooMuch.length > 0 && <span role="alert" className="text-xs text-red-600">เลข {tooMuch.map((p) => p.row.number).join(", ")} ตีออกเกินยอดที่เรารับเอง</span>}
               </div>
@@ -286,7 +324,8 @@ export function LayoffPage() {
                       </div>
                       <div className="flex gap-1.5">
                         <Button variant="soft" size="sm" onClick={() => setViewing(s)}>เปิด / ส่งต่อ</Button>
-                        <Button variant="ghost" size="icon" aria-label={`ลบ ${s.no}`} onClick={() => void remove(s)}><Trash2 /></Button>
+                        {editingSheetId === s.id ? <><Button variant="outline" size="sm" aria-label={`บันทึก ${s.no}`} onClick={() => void saveEdit(s)} disabled={picked.length === 0 || tooMuch.length > 0 || saving}><Check /> บันทึก</Button><Button variant="ghost" size="icon" aria-label="ยกเลิกการแก้ไข" onClick={cancelEdit} disabled={saving}><X /></Button></> : <Button variant="ghost" size="icon" aria-label={`แก้ไข ${s.no}`} onClick={() => startEdit(s)} disabled={editingSheetId !== null || saving}><Pencil /></Button>}
+                        <Button variant="ghost" size="icon" aria-label={`ลบ ${s.no}`} onClick={() => void remove(s)} disabled={editingSheetId !== null || saving}><Trash2 /></Button>
                       </div>
                     </li>
                   ))}
