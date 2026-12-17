@@ -57,9 +57,10 @@ export async function buildLedger(q: LedgerQuery): Promise<Ledger> {
   return {
     bills: bills.map((b) => {
       const period = periods.find((p) => p._id === b.periodId);
-      const rates = b.rates && Object.keys(b.rates).length > 0 ? b.rates : resolveRates(rateConfig, period?.rates ?? {});
+      // Use the current payout configuration so historical bills reflect rate changes.
+      const rates = resolveRates(rateConfig, period?.rates ?? {});
       const periodLimitedRates = period ? Object.fromEntries((period.limitedNumbers ?? []).map((number) => [number, period.limitedRate ?? period.limitedRates?.[number] ?? {}])) : {};
-      const rateOverrides = b.rateOverrides && Object.keys(b.rateOverrides).length > 0 ? b.rateOverrides : periodLimitedRates;
+      const rateOverrides = periodLimitedRates;
       const pub = pubBill(b);
       const result = resultByPeriod.get(b.periodId);
       const prize = result ? pub.lines.reduce((sum, line) => {
