@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type FocusEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeftRight, Keyboard, Pencil, Plus, Printer, Trash2, Upload } from "@/components/icons";
+import { ArrowLeftRight, ImageDown, Keyboard, Pencil, Plus, Printer, Trash2, Upload } from "@/components/icons";
 import { EditCollectorDialog } from "@/components/dealers/entity-dialogs";
 import { LotteryFilter } from "@/components/dealers/lottery-filter";
 import { TopBar } from "@/components/layout/top-bar";
@@ -16,6 +16,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/state-panels";
 import { useRemote } from "@/hooks/use-remote";
 import { DEFAULT_DISCOUNT_CONFIG, discountForLinesAtAggregate, discountPercentsForAggregate, normalizeDiscounts } from "@/lib/discount";
+import { describeBill } from "@/lib/bills";
+import { downloadBlob, printImage, renderBillImage } from "@/lib/bill-image";
 import { formatDate, formatNumber } from "@/lib/format";
 import type { BetLine, Lottery, Period } from "@/lib/types";
 import { fetchDiscountTier } from "@/services/risk-service";
@@ -261,6 +263,10 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
   const [addingCollector, setAddingCollector] = useState(false);
   const [editCollectorOpen, setEditCollectorOpen] = useState(false);
   const [paidInput, setPaidInput] = useState("");
+  const [customerNumberDiscount, setCustomerNumberDiscount] = useState<number | null>(null);
+  const [customerRunDiscount, setCustomerRunDiscount] = useState<number | null>(null);
+  const customerDiscountKeyRef = useRef<string | null>(null);
+  const [customerImageBusy, setCustomerImageBusy] = useState(false);
   const [sheets, setSheets] = useState<SheetMap>(initialSheets);
   const [, setAutoSaving] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -407,14 +413,106 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
   const collectorAggregateLines = [...collectorExistingLines, ...linesOfRows(collectorDraftRows)];
   const discountAmount = discountForLinesAtAggregate(linesOfRows(rows), collectorAggregateLines, discountConfig);
   const { numberPercent: numberDiscountPercent, runPercent: runDiscountPercent } = discountPercentsForAggregate(collectorAggregateLines, discountConfig);
-  const discountPercent = totals.total > 0 ? (discountAmount / totals.total) * 100 : 0;
-  const netAmount = Math.round((totals.total - discountAmount) * 100) / 100;
+  const appliedNumberDiscount = customerMode && customerNumberDiscount !== null ? customerNumberDiscount : numberDiscountPercent;
+  const appliedRunDiscount = customerMode && customerRunDiscount !== null ? customerRunDiscount : runDiscountPercent;
+  const numberGross = linesOfRows(rows).filter((line) => !line.type.startsWith("run")).reduce((sum, line) => sum + line.amount, 0);
+  const runGross = linesOfRows(rows).filter((line) => line.type.startsWith("run")).reduce((sum, line) => sum + line.amount, 0);
+  const appliedDiscountAmount = customerMode
+    ? Math.round((numberGross * appliedNumberDiscount + runGross * appliedRunDiscount)) / 100
+    : discountAmount;
+  const discountPercent = totals.total > 0 ? (appliedDiscountAmount / totals.total) * 100 : 0;
+  const netAmount = Math.round((totals.total - appliedDiscountAmount) * 100) / 100;
   const paidAmount = Number(paidInput || 0);
   const remainingAmount = Math.round((netAmount - paidAmount) * 100) / 100;
   const customerBills = collectorBills;
   const customerBilled = customerBills.reduce((sum, bill) => sum + bill.amount, 0);
   const customerOwed = customerBills.reduce((sum, bill) => sum + bill.outstanding, 0);
   const customerReceived = customerBilled - customerOwed;
+
+  useEffect(() => {
+    if (!customerMode || customerDiscountKeyRef.current === key) return;
+    customerDiscountKeyRef.current = key;
+    try {
+      const stored = localStorage.getItem(`lottodesk.customer-discounts.v1.${key}`);
+      const parsed = stored ? JSON.parse(stored) as { number?: number; run?: number } : null;
+      setCustomerNumberDiscount(typeof parsed?.number === "number" ? parsed.number : null);
+      setCustomerRunDiscount(typeof parsed?.run === "number" ? parsed.run : null);
+    } catch {
+      setCustomerNumberDiscount(null);
+      setCustomerRunDiscount(null);
+    }
+  }, [customerMode, key]);
+
+  useEffect(() => {
+    if (!customerMode || customerDiscountKeyRef.current !== key) return;
+    try {
+      localStorage.setItem(`lottodesk.customer-discounts.v1.${key}`, JSON.stringify({ number: customerNumberDiscount, run: customerRunDiscount }));
+    } catch {
+      // Keep the values in memory if browser storage is unavailable.
+    }
+  }, [customerMode, key, customerNumberDiscount, customerRunDiscount]);
+
+  async function renderCustomerImage() {
+    if (!customerMode || !period || !collector || !rows.length) return;
+    const existing = collectorBills.find((bill) => bill.sheet === sheet);
+    const source = existing ?? {
+        id: `customer-draft-${sheet}`,
+        no: `แผ่นที่-${sheet}`,
+        collectorId: collector.id,
+        sheet,
+        lottery,
+        periodId: period.id,
+        amount: netAmount,
+        prize: 0,
+        outstanding: Math.max(0, remainingAmount),
+        createdAt: new Date().toISOString(),
+        lines: linesOfRows(rows),
+    };
+    const bill = {
+        ...source,
+        lottery,
+        periodId: period.id,
+        amount: netAmount,
+        grossAmount: totals.total,
+        discountPercent,
+        specialNumberDiscountPercent: appliedNumberDiscount,
+        specialRunDiscountPercent: appliedRunDiscount,
+        discountAmount: appliedDiscountAmount,
+        outstanding: Math.max(0, remainingAmount),
+        lines: linesOfRows(rows),
+    };
+    const blob = await renderBillImage(describeBill(bill, dealers, period));
+    return { bill, blob };
+  }
+
+  async function downloadCustomerImage() {
+    setCustomerImageBusy(true);
+    try {
+      const result = await renderCustomerImage();
+      if (!result) return;
+      const { bill, blob } = result;
+      downloadBlob(blob, `${bill.no}.png`);
+      setNotice(`ดาวน์โหลดภาพบิล ${bill.no} แบบ 1:1 แล้ว`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "สร้างภาพบิลไม่สำเร็จ");
+    } finally {
+      setCustomerImageBusy(false);
+    }
+  }
+
+  async function printCustomerImage() {
+    setCustomerImageBusy(true);
+    try {
+      const result = await renderCustomerImage();
+      if (!result) return;
+      printImage(result.blob);
+      setNotice(`เตรียมพิมพ์บิล ${result.bill.no} แบบเดียวกับภาพ 1:1 แล้ว`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "สร้างภาพบิลไม่สำเร็จ");
+    } finally {
+      setCustomerImageBusy(false);
+    }
+  }
 
   useEffect(() => {
     const bill = collectorBills.find((item) => item.sheet === sheet);
@@ -592,7 +690,7 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
     if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = window.setTimeout(() => {
       setAutoSaving(true);
-     void (customerMode ? autoSaveCustomerBill({ collectorId: collector.id, periodId: period.id, sheet, lines: linesOfRows(next), discountPercent, numberDiscountPercent, runDiscountPercent }) : autoSaveBill({ collectorId: collector.id, periodId: period.id, sheet, lines: linesOfRows(next), discountPercent, numberDiscountPercent, runDiscountPercent, paidAmount }))
+     void (customerMode ? autoSaveCustomerBill({ collectorId: collector.id, periodId: period.id, sheet, lines: linesOfRows(next) }) : autoSaveBill({ collectorId: collector.id, periodId: period.id, sheet, lines: linesOfRows(next), discountPercent, numberDiscountPercent, runDiscountPercent, paidAmount }))
         .then(() => {
           setNotice(`แผ่นที่ ${sheet} บันทึกอัตโนมัติแล้ว`);
         })
@@ -903,7 +1001,7 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
                   </DialogContent>
                 </Dialog>
                 <section className="entry-sheet-table order-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" style={{ "--entry-key-height": `${keyPanelHeight + 12}px` } as CSSProperties}>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5"><div className="flex items-center gap-2"><h2 className="text-base font-bold text-blue-700">แผ่นที่ {sheet}</h2><span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">{formatNumber(rows.length)} รายการ</span></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={() => updateRows(rows.map((row) => ({ ...row, number: row.number.split("").reverse().join("") })))} disabled={!rows.length || !open}><ArrowLeftRight className="size-4" /> กลับเลข</Button><input ref={fileRef} type="file" accept=".csv,.txt,text/csv,text/plain" className="hidden" onChange={(e) => void importFile(e.target.files?.[0])} /><Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={!open}><Upload className="size-4" /> นำเข้า</Button><Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" /> พิมพ์บิล</Button>{(!customerMode || open) && <Button variant="outline" size="sm" onClick={() => void removeSheet()} disabled={!open} className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /> ล้างข้อมูลแผ่นนี้</Button>}</div></div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5"><div className="flex items-center gap-2"><h2 className="text-base font-bold text-blue-700">แผ่นที่ {sheet}</h2><span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">{formatNumber(rows.length)} รายการ</span></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={() => updateRows(rows.map((row) => ({ ...row, number: row.number.split("").reverse().join("") })))} disabled={!rows.length || !open}><ArrowLeftRight className="size-4" /> กลับเลข</Button><input ref={fileRef} type="file" accept=".csv,.txt,text/csv,text/plain" className="hidden" onChange={(e) => void importFile(e.target.files?.[0])} /><Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={!open}><Upload className="size-4" /> นำเข้า</Button><Button variant="outline" size="sm" onClick={() => customerMode ? void printCustomerImage() : window.print()} disabled={customerMode && customerImageBusy}><Printer className="size-4" /> พิมพ์บิล</Button>{customerMode && <Button variant="outline" size="sm" onClick={() => void downloadCustomerImage()} disabled={!rows.length || customerImageBusy}><ImageDown className="size-4" /> {customerImageBusy ? "กำลังสร้างภาพ..." : "ดาวน์โหลดภาพ 1:1"}</Button>}{(!customerMode || open) && <Button variant="outline" size="sm" onClick={() => void removeSheet()} disabled={!open} className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"><Trash2 className="size-4" /> ล้างข้อมูลแผ่นนี้</Button>}</div></div>
                   <div className="max-h-[45vh] space-y-2 overflow-y-auto p-3 sm:hidden">
                     {rows.length === 0 && <p className="py-5 text-center text-sm text-slate-500">ยังไม่มีเลขในแผ่นนี้ เริ่มคีย์เลขด้านบน</p>}
                     {rows.map((row, i) => <article key={row.id} className={`rounded-lg border p-3 ${exceededNumbers.has(row.number) ? "border-red-400 bg-red-50" : limitedSet.has(row.number) ? "border-amber-300 bg-amber-50" : `border-slate-200 ${numberRowTone(row.type)}`}`}>
@@ -920,6 +1018,7 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
               </div>
 
               <aside className="min-w-0 space-y-3 max-lg:order-4 xl:col-start-4 xl:row-start-1">
+                {customerMode && <section className="rounded-xl border border-violet-200 bg-violet-50 p-3.5 shadow-sm"><h2 className="font-bold text-violet-900">ส่วนลดบิลลูกค้า</h2><p className="mt-1 text-xs text-violet-700">กำหนดแยก 2 กลุ่มได้เอง เฉพาะบิลลูกค้า ไม่เปลี่ยนการคำนวณฝั่ง Admin</p><div className="mt-3 grid grid-cols-2 gap-2"><label className="text-xs font-medium text-violet-900">กลุ่มเลข (%)<Input type="number" min="0" max="100" step="any" inputMode="decimal" value={customerNumberDiscount ?? numberDiscountPercent} onChange={(event) => setCustomerNumberDiscount(Math.min(100, Math.max(0, Number(event.target.value) || 0)))} className="mt-1 bg-white" /></label><label className="text-xs font-medium text-violet-900">กลุ่มวิ่ง (%)<Input type="number" min="0" max="100" step="any" inputMode="decimal" value={customerRunDiscount ?? runDiscountPercent} onChange={(event) => setCustomerRunDiscount(Math.min(100, Math.max(0, Number(event.target.value) || 0)))} className="mt-1 bg-white" /></label></div><p className="mt-2 text-[11px] text-violet-700">บันทึกอัตโนมัติพร้อมบิล · กลุ่มเลขรวม 2 ตัว/3 ตัว/โต๊ด</p></section>}
                 <section className="rounded-xl bg-gradient-to-br from-[#152b50] to-[#0a1832] p-3.5 text-white shadow-sm"><div className="flex items-center justify-between text-sm"><h2 className="font-semibold">ยอดแผ่นนี้</h2><span>{formatNumber(rows.length)} รายการ</span></div><p className="mt-2 text-3xl font-bold tabular-nums">{money(totals.total)}</p></section>
                 <section className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h2 className="font-bold text-[#102356]">5. {collector.name} · ทุกบิลในงวด</h2><p className="mt-1 text-xs text-slate-500">{formatNumber(customerBills.length)} บิลที่บันทึกแล้ว</p><dl className="mt-3 space-y-2 text-sm"><div className="flex justify-between"><dt>ยอดบิลสุทธิ</dt><dd className="font-semibold tabular-nums">{money(customerBilled)}</dd></div><div className="flex justify-between text-emerald-700"><dt>รับแล้ว</dt><dd className="font-semibold tabular-nums">{money(customerReceived)}</dd></div><div className="flex justify-between border-t pt-2 text-orange-700"><dt>คงเหลือ</dt><dd className="font-bold tabular-nums">{money(customerOwed)}</dd></div></dl>{customerBills.length > 0 && <div className="mt-3 max-h-56 space-y-2 overflow-y-auto border-t pt-3">{customerBills.map((bill) => <div key={bill.id} className="rounded-lg bg-slate-50 p-2 text-xs"><div className="flex justify-between font-semibold"><span>{bill.no}</span><span>{money(bill.amount)}</span></div><div className="mt-1 flex justify-between text-slate-500"><span>รับ {money(bill.amount - bill.outstanding)}</span><span>ค้าง {money(bill.outstanding)}</span></div>{bill.prize > 0 && <p className="mt-1 text-emerald-700">รางวัลต้องจ่าย {money(bill.prize)}</p>}</div>)}</div>}</section>
                 <section className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h2 className="mb-2 font-bold text-[#102356]">สรุปยอด</h2><table className="w-full text-sm"><thead className="bg-slate-50 text-xs text-slate-600"><tr><th className="px-2 py-1.5 text-left">ประเภท</th><th className="px-2 py-1.5 text-right">แผ่นนี้</th><th className="px-2 py-1.5 text-right">ลูกค้านี้</th></tr></thead><tbody>{categories.map(([label, getAmount]) => { const here = rows.reduce((sum, row) => sum + getAmount(row), 0); const all = allRows.reduce((sum, row) => sum + getAmount(row), 0); return <tr key={label} className="border-b border-slate-100"><th className="px-2 py-1 text-left text-[13px] font-medium">{label}</th><td className={`px-2 py-1 text-right tabular-nums ${here ? "" : "text-slate-300"}`}>{formatNumber(here)}</td><td className={`px-2 py-1 text-right tabular-nums ${all ? "" : "text-slate-300"}`}>{formatNumber(all)}</td></tr>; })}</tbody><tfoot className="bg-blue-50 font-bold text-blue-700"><tr><td className="px-2 py-1.5">รวม</td><td className="px-2 py-1.5 text-right tabular-nums">{formatNumber(totals.total)}</td><td className="px-2 py-1.5 text-right tabular-nums">{formatNumber(allTotals.total)}</td></tr></tfoot></table></section>

@@ -187,6 +187,15 @@ export async function renderBillImage(view: BillView, prizeResult: PrizeResult |
   text(`รวม (${formatNumber(bill.lines.length)} รายการ)`, PAD + 24, y + 34, "left", C.muted);
   text(baht(bill.grossAmount ?? bill.amount), W - PAD - 24, y + 34, "right", C.ink);
   y += 52;
+  const discount = discountBreakdown(view);
+  font(500, 22);
+  text(`ส่วนลดเลข ${formatNumber(discount.numberPercent)}% · ${baht(discount.numberAmount)}`, PAD + 24, y + 28, "left", C.muted);
+  text(`ส่วนลดวิ่ง ${formatNumber(discount.runPercent)}% · ${baht(discount.runAmount)}`, W - PAD - 24, y + 28, "right", C.muted);
+  y += 42;
+  font(700, 28);
+  text("ยอดสุทธิ", PAD + 24, y + 30, "left", C.navy);
+  text(baht(bill.amount), W - PAD - 24, y + 30, "right", C.navy);
+  y += 52;
   if (prizeResult) {
     const boxH = winnerBoxH;
     roundRect(ctx, PAD, y, W - PAD * 2, boxH, 18, "#f0fdf4");
@@ -225,7 +234,6 @@ export async function renderBillImage(view: BillView, prizeResult: PrizeResult |
 
   // ท้ายภาพ
   font(400, 22);
-  text("ออกโดย LottoDesk · ข้อมูลตัวอย่าง", W / 2, H - 28, "center", "#94a3b8");
 
   return new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("สร้างภาพไม่สำเร็จ"))), "image/png"),
