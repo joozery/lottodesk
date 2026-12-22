@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+/* ลูกค้าไม่ควรเห็นปุ่มลบรายการในหน้าคีย์โพย; Admin ไม่ได้อยู่ใต้ customer-entry-mode */
+.customer-period-closed button[aria-label^="ลบเลข"] {
+  display: none !important;
+}
+
+.customer-period-closed .entry-sheet-table button.border-red-200 {
+  display: none !important;
+}
+
 /* Match the Admin content width on Customer desktop without changing the
    shared entry panel itself. */
 @media (min-width: 1280px) {
@@ -163,6 +172,17 @@ body {
   .entry-key-panel,
   .entry-sheet-table {
     position: fixed !important;
+  }
+
+  /* Customer sheet list must flow below the customer header, never overlap it. */
+  .customer-entry-mode .entry-sheet-table {
+    position: relative !important;
+    left: auto !important;
+    right: auto !important;
+    top: auto !important;
+    bottom: auto !important;
+    height: auto !important;
+    z-index: auto !important;
   }
 
   .entry-key-panel {
