@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { Eye, EyeOff } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { homeFor } from "@/lib/permissions";
@@ -14,6 +15,7 @@ export function LoginForm() {
   const [email, setEmail] = useState("");
   const [mode, setMode] = useState<"staff" | "customer">("customer");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [entering, setEntering] = useState(false);
@@ -53,7 +55,7 @@ export function LoginForm() {
       </label>
       <label className="block text-sm font-medium text-slate-700">
         รหัสผ่าน
-        <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1" />
+        <span className="relative mt-1 block"><Input type={showPassword ? "text" : "password"} autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="pr-10" /><button type="button" className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-slate-500 hover:text-slate-800" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}>{showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</button></span>
       </label>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-2.5 text-sm text-red-700">{error}</p>}
       <Button type="submit" className="w-full" disabled={busy}>{busy ? "กำลังเข้าสู่ระบบ..." : mode === "customer" ? "เข้าสู่หน้าลูกค้า" : "เข้าสู่ระบบ"}</Button>
