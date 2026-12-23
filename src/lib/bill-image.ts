@@ -272,8 +272,31 @@ export function downloadBlob(blob: Blob, filename: string) {
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+  window.setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 10_000);
+}
+
+/** Prefer the device share sheet on mobile so the user can save the image to
+ * Photos/Gallery. Browsers do not expose a permission-free direct gallery API,
+ * so unsupported browsers fall back to a normal file download. */
+export async function saveImageToDevice(blob: Blob, filename: string): Promise<"shared" | "downloaded" | "cancelled"> {
+  const file = new File([blob], filename, { type: blob.type || "image/png" });
+  if (typeof navigator.share === "function" && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: filename });
+      return "shared";
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+    }
+  }
+  downloadBlob(blob, filename);
+  return "downloaded";
 }
 
 export function printImage(blob: Blob) {

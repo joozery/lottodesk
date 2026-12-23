@@ -17,7 +17,7 @@ import { ErrorState } from "@/components/ui/state-panels";
 import { useRemote } from "@/hooks/use-remote";
 import { DEFAULT_DISCOUNT_CONFIG, discountForLinesAtAggregate, discountPercentsForAggregate, normalizeDiscounts } from "@/lib/discount";
 import { describeBill } from "@/lib/bills";
-import { downloadBlob, printImage, renderBillImage } from "@/lib/bill-image";
+import { printImage, renderBillImage, saveImageToDevice } from "@/lib/bill-image";
 import { formatDate, formatNumber } from "@/lib/format";
 import type { BetLine, Lottery, Period } from "@/lib/types";
 import { fetchDiscountTier } from "@/services/risk-service";
@@ -492,8 +492,8 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
       const result = await renderCustomerImage();
       if (!result) return;
       const { bill, blob } = result;
-      downloadBlob(blob, `${bill.no}.png`);
-      setNotice(`ดาวน์โหลดภาพบิล ${bill.no} แบบ 1:1 แล้ว`);
+      const outcome = await saveImageToDevice(blob, `${bill.no}.png`);
+      setNotice(outcome === "shared" ? `เปิดเมนูบันทึกภาพบิล ${bill.no} แล้ว` : outcome === "cancelled" ? "ยกเลิกการบันทึกภาพแล้ว" : `ดาวน์โหลดภาพบิล ${bill.no} แบบ 1:1 แล้ว`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "สร้างภาพบิลไม่สำเร็จ");
     } finally {
