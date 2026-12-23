@@ -29,6 +29,11 @@
   display: none !important;
 }
 
+.customer-mobile-discount-actions,
+.customer-mobile-total-footer {
+  display: none;
+}
+
 .customer-entry-mode section:has(kbd) {
   display: none !important;
 }
@@ -62,30 +67,97 @@
 
 @media (max-width: 1023px) {
   .customer-entry-mode {
-    padding-bottom: 24rem !important;
+    min-width: 0 !important;
+    overflow-x: hidden !important;
+    padding: 0.75rem !important;
+  }
+
+  /* On a phone the customer and sheet selectors are already available in the
+     compact header. Keep the working area focused on the current sheet. */
+  .customer-entry-mode > div > aside:nth-of-type(1),
+  .customer-entry-mode > div > aside:nth-of-type(2) {
+    display: none !important;
+  }
+
+  .customer-entry-mode > div > div {
+    min-width: 0 !important;
   }
 
   .customer-entry-mode .entry-key-panel {
-    position: fixed !important;
-    left: 0.75rem !important;
-    right: 0.75rem !important;
-    bottom: env(safe-area-inset-bottom) !important;
-    z-index: 50 !important;
+    position: static !important;
+    inset: auto !important;
+    z-index: auto !important;
+    width: 100% !important;
     max-height: none !important;
     overflow: visible !important;
-    padding: 0.35rem !important;
-    zoom: 0.82;
+    margin-top: 0.75rem !important;
+    padding: 0.75rem !important;
+    zoom: 1 !important;
+  }
+
+  .customer-mobile-discount-actions {
+    display: grid !important;
+  }
+
+  .customer-mobile-total-footer {
+    display: block !important;
+  }
+
+  .customer-mobile-discount-actions {
+    margin-top: 0.75rem !important;
+    border-color: #ddd6fe !important;
+    background: #faf5ff !important;
+  }
+
+  .customer-mobile-discount-actions button {
+    width: 100% !important;
+    min-height: 2.75rem !important;
+    white-space: nowrap !important;
+  }
+
+  .customer-mobile-total-footer {
+    position: sticky !important;
+    bottom: 0.5rem !important;
+    z-index: 20 !important;
+    margin-top: 0.75rem !important;
+    box-shadow: 0 -4px 16px rgb(15 23 42 / 8%) !important;
   }
 
   .customer-entry-mode .entry-key-panel input,
   .customer-entry-mode .entry-key-panel textarea,
   .customer-entry-mode .entry-key-panel button {
-    min-height: 2rem !important;
-    height: 2rem !important;
+    min-width: 0 !important;
+    min-height: 2.75rem !important;
+    height: 2.75rem !important;
   }
 
   .customer-entry-mode .entry-key-panel form {
-    gap: 0.25rem !important;
+    display: grid !important;
+    grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 0.85fr)) !important;
+    gap: 0.5rem !important;
+  }
+
+  .customer-entry-mode .entry-key-panel form > button {
+    grid-column: 1 / -1 !important;
+    width: 100% !important;
+  }
+
+  .customer-entry-mode .entry-key-panel form label {
+    min-width: 0 !important;
+  }
+
+  .customer-entry-mode .entry-key-panel form input {
+    width: 100% !important;
+    padding-inline: 0.5rem !important;
+  }
+
+  .customer-entry-mode .entry-key-panel > div:first-child {
+    align-items: flex-start !important;
+  }
+
+  .customer-entry-mode .entry-key-panel > div:first-child > div {
+    width: 100% !important;
+    justify-content: space-between !important;
   }
 
   .customer-entry-mode > div > aside:nth-of-type(2) {
@@ -107,7 +179,7 @@
   }
 
   .customer-entry-mode .entry-sheet-table article {
-    padding: 0.5rem !important;
+    padding: 0.75rem !important;
   }
 
   .customer-entry-mode .entry-sheet-table article .text-xl {
@@ -121,10 +193,56 @@
   }
 
   .customer-entry-mode .entry-sheet-table article button {
-    min-height: 1.75rem !important;
-    height: 1.75rem !important;
-    padding-inline: 0.5rem !important;
-    font-size: 0.75rem !important;
+    min-height: 2.75rem !important;
+    height: 2.75rem !important;
+    padding-inline: 0.75rem !important;
+    font-size: 0.8125rem !important;
+  }
+
+  .customer-entry-mode .entry-sheet-table > div:first-child {
+    padding: 0.75rem !important;
+  }
+
+  .customer-entry-mode .entry-sheet-table > div:first-child > div:last-child {
+    display: none !important;
+  }
+
+  .customer-entry-mode .customer-mobile-sheet-nav {
+    display: flex !important;
+    margin-left: auto !important;
+  }
+
+  .customer-entry-mode .entry-sheet-table > div:last-child {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    padding: 0.75rem !important;
+  }
+
+  .customer-entry-mode aside section,
+  .customer-entry-mode .entry-sheet-table,
+  .customer-entry-mode .entry-key-panel {
+    border-radius: 0.875rem !important;
+  }
+
+  /* Use one compact table on mobile. The card list above it duplicates the
+     same rows and is intentionally hidden only for customer mobile UI. */
+  .customer-entry-mode .customer-mobile-row-cards {
+    display: none !important;
+  }
+
+  .customer-entry-mode .customer-desktop-row-table {
+    display: block !important;
+    max-height: none !important;
+    overflow-x: hidden !important;
+  }
+
+  .customer-entry-mode .entry-key-panel {
+    background: #f8fafc !important;
+    border-color: #bfdbfe !important;
+  }
+
+  .customer-entry-mode .entry-key-panel h2,
+  .customer-entry-mode .entry-sheet-table h2 {
+    color: #123b84 !important;
   }
 
 }
