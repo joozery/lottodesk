@@ -267,6 +267,8 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
   const [customerNumberDiscount, setCustomerNumberDiscount] = useState<number | null>(null);
   const [customerRunDiscount, setCustomerRunDiscount] = useState<number | null>(null);
   const customerDiscountKeyRef = useRef<string | null>(null);
+  const [customerImageName, setCustomerImageName] = useState("");
+  const customerImageNameKeyRef = useRef<string | null>(null);
   const [customerImageBusy, setCustomerImageBusy] = useState(false);
   const [sheets, setSheets] = useState<SheetMap>(initialSheets);
   const [, setAutoSaving] = useState(false);
@@ -453,6 +455,26 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
     }
   }, [customerMode, key, customerNumberDiscount, customerRunDiscount]);
 
+  useEffect(() => {
+    if (!customerMode || customerImageNameKeyRef.current === key) return;
+    customerImageNameKeyRef.current = key;
+    try {
+      const stored = localStorage.getItem(`lottodesk.customer-image-name.v1.${key}`);
+      setCustomerImageName(stored ?? collector?.name ?? "");
+    } catch {
+      setCustomerImageName(collector?.name ?? "");
+    }
+  }, [customerMode, key, collector?.name]);
+
+  useEffect(() => {
+    if (!customerMode || customerImageNameKeyRef.current !== key) return;
+    try {
+      localStorage.setItem(`lottodesk.customer-image-name.v1.${key}`, customerImageName);
+    } catch {
+      // Keep the value in memory if browser storage is unavailable.
+    }
+  }, [customerMode, key, customerImageName]);
+
   async function renderCustomerImage() {
     if (!customerMode || !period || !collector || !rows.length) return;
     const existing = collectorBills.find((bill) => bill.sheet === sheet);
@@ -482,7 +504,8 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
         outstanding: Math.max(0, remainingAmount),
         lines: linesOfRows(rows),
     };
-    const blob = await renderBillImage(describeBill(bill, dealers, period));
+    const billView = describeBill(bill, dealers, period);
+    const blob = await renderBillImage({ ...billView, customer: customerImageName.trim() || collector.name });
     return { bill, blob };
   }
 
@@ -1021,7 +1044,7 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
               </div>
 
               <aside className="min-w-0 space-y-3 max-lg:order-4 xl:col-start-4 xl:row-start-1">
-                {customerMode && <section className="rounded-xl border border-violet-200 bg-violet-50 p-3.5 shadow-sm"><h2 className="font-bold text-violet-900">ส่วนลดบิลลูกค้า</h2><p className="mt-1 text-xs text-violet-700">กำหนดแยก 2 กลุ่มได้เอง เฉพาะบิลลูกค้า ไม่เปลี่ยนการคำนวณฝั่ง Admin</p><div className="mt-3 grid grid-cols-2 gap-2"><label className="text-xs font-medium text-violet-900">กลุ่มเลข (%)<Input type="number" min="0" max="100" step="any" inputMode="decimal" value={customerNumberDiscount ?? numberDiscountPercent} onFocus={(event) => event.currentTarget.select()} onInput={(event) => { const input = event.currentTarget; const normalized = input.value.replace(/^0+(?=\d)/, ""); input.value = normalized; setCustomerNumberDiscount(Math.min(100, Math.max(0, Number(normalized) || 0))); }} onChange={(event) => { const normalized = event.target.value.replace(/^0+(?=\d)/, ""); setCustomerNumberDiscount(Math.min(100, Math.max(0, Number(normalized) || 0))); }} className="mt-1 bg-white" /></label><label className="text-xs font-medium text-violet-900">กลุ่มวิ่ง (%)<Input type="number" min="0" max="100" step="any" inputMode="decimal" value={customerRunDiscount ?? runDiscountPercent} onFocus={(event) => event.currentTarget.select()} onInput={(event) => { const input = event.currentTarget; const normalized = input.value.replace(/^0+(?=\d)/, ""); input.value = normalized; setCustomerRunDiscount(Math.min(100, Math.max(0, Number(normalized) || 0))); }} onChange={(event) => { const normalized = event.target.value.replace(/^0+(?=\d)/, ""); setCustomerRunDiscount(Math.min(100, Math.max(0, Number(normalized) || 0))); }} className="mt-1 bg-white" /></label></div><p className="mt-2 text-[11px] text-violet-700">บันทึกอัตโนมัติพร้อมบิล · กลุ่มเลขรวม 2 ตัว/3 ตัว/โต๊ด</p><div className="customer-mobile-discount-actions mt-3"><Button type="button" variant="outline" onClick={() => void downloadCustomerImage()} disabled={!rows.length || customerImageBusy} className="w-full"><ImageDown className="size-4" /> ดาวน์โหลดภาพ 1:1</Button></div></section>}
+                {customerMode && <section className="rounded-xl border border-violet-200 bg-violet-50 p-3.5 shadow-sm"><h2 className="font-bold text-violet-900">ส่วนลดบิลลูกค้า</h2><p className="mt-1 text-xs text-violet-700">กำหนดแยก 2 กลุ่มได้เอง เฉพาะบิลลูกค้า ไม่เปลี่ยนการคำนวณฝั่ง Admin</p><div className="mt-3 grid grid-cols-2 gap-2"><label className="text-xs font-medium text-violet-900">กลุ่มเลข (%)<Input type="number" min="0" max="100" step="any" inputMode="decimal" value={customerNumberDiscount ?? numberDiscountPercent} onFocus={(event) => event.currentTarget.select()} onInput={(event) => { const input = event.currentTarget; const normalized = input.value.replace(/^0+(?=\d)/, ""); input.value = normalized; setCustomerNumberDiscount(Math.min(100, Math.max(0, Number(normalized) || 0))); }} onChange={(event) => { const normalized = event.target.value.replace(/^0+(?=\d)/, ""); setCustomerNumberDiscount(Math.min(100, Math.max(0, Number(normalized) || 0))); }} className="mt-1 bg-white" /></label><label className="text-xs font-medium text-violet-900">กลุ่มวิ่ง (%)<Input type="number" min="0" max="100" step="any" inputMode="decimal" value={customerRunDiscount ?? runDiscountPercent} onFocus={(event) => event.currentTarget.select()} onInput={(event) => { const input = event.currentTarget; const normalized = input.value.replace(/^0+(?=\d)/, ""); input.value = normalized; setCustomerRunDiscount(Math.min(100, Math.max(0, Number(normalized) || 0))); }} onChange={(event) => { const normalized = event.target.value.replace(/^0+(?=\d)/, ""); setCustomerRunDiscount(Math.min(100, Math.max(0, Number(normalized) || 0))); }} className="mt-1 bg-white" /></label></div><p className="mt-2 text-[11px] text-violet-700">บันทึกอัตโนมัติพร้อมบิล · กลุ่มเลขรวม 2 ตัว/3 ตัว/โต๊ด</p><label className="mt-3 block text-xs font-medium text-violet-900">ชื่อที่แสดงบนรูปบิล<Input value={customerImageName || collector.name} onFocus={(event) => event.currentTarget.select()} onChange={(event) => setCustomerImageName(event.target.value)} className="mt-1 bg-white" placeholder={collector.name} /></label><div className="customer-mobile-discount-actions mt-3"><Button type="button" variant="outline" onClick={() => void downloadCustomerImage()} disabled={!rows.length || customerImageBusy} className="w-full"><ImageDown className="size-4" /> ดาวน์โหลดภาพ 1:1</Button></div></section>}
                 {customerMode && <section className="customer-mobile-total-footer rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><div className="flex items-center justify-between gap-3"><div><p className="text-xs text-slate-500">ยอดสุทธิหลังส่วนลด</p><p className="text-3xl font-bold tabular-nums text-blue-600">{money(Math.max(0, totals.total - appliedDiscountAmount))}</p></div><div className="text-right text-xs text-slate-500"><p>ยอดก่อนส่วนลด <strong className="text-slate-800">{money(totals.total)}</strong></p><p>ส่วนลด <strong className="text-slate-800">{money(appliedDiscountAmount)}</strong></p></div></div></section>}
                 <section className="rounded-xl bg-gradient-to-br from-[#152b50] to-[#0a1832] p-3.5 text-white shadow-sm"><div className="flex items-center justify-between text-sm"><h2 className="font-semibold">ยอดแผ่นนี้</h2><span>{formatNumber(rows.length)} รายการ</span></div><p className="mt-2 text-3xl font-bold tabular-nums">{money(totals.total)}</p></section>
                 <section className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"><h2 className="font-bold text-[#102356]">5. {collector.name} · ทุกบิลในงวด</h2><p className="mt-1 text-xs text-slate-500">{formatNumber(customerBills.length)} บิลที่บันทึกแล้ว</p><dl className="mt-3 space-y-2 text-sm"><div className="flex justify-between"><dt>ยอดบิลสุทธิ</dt><dd className="font-semibold tabular-nums">{money(customerBilled)}</dd></div><div className="flex justify-between text-emerald-700"><dt>รับแล้ว</dt><dd className="font-semibold tabular-nums">{money(customerReceived)}</dd></div><div className="flex justify-between border-t pt-2 text-orange-700"><dt>คงเหลือ</dt><dd className="font-bold tabular-nums">{money(customerOwed)}</dd></div></dl>{customerBills.length > 0 && <div className="mt-3 max-h-56 space-y-2 overflow-y-auto border-t pt-3">{customerBills.map((bill) => <div key={bill.id} className="rounded-lg bg-slate-50 p-2 text-xs"><div className="flex justify-between font-semibold"><span>{bill.no}</span><span>{money(bill.amount)}</span></div><div className="mt-1 flex justify-between text-slate-500"><span>รับ {money(bill.amount - bill.outstanding)}</span><span>ค้าง {money(bill.outstanding)}</span></div>{bill.prize > 0 && <p className="mt-1 text-emerald-700">รางวัลต้องจ่าย {money(bill.prize)}</p>}</div>)}</div>}</section>

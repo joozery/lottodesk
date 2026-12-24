@@ -275,7 +275,7 @@ export function downloadBlob(blob: Blob, filename: string) {
   a.rel = "noopener";
   a.style.display = "none";
   document.body.appendChild(a);
-  a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+  a.click();
   window.setTimeout(() => {
     a.remove();
     URL.revokeObjectURL(url);
@@ -287,7 +287,10 @@ export function downloadBlob(blob: Blob, filename: string) {
  * so unsupported browsers fall back to a normal file download. */
 export async function saveImageToDevice(blob: Blob, filename: string): Promise<"shared" | "downloaded" | "cancelled"> {
   const file = new File([blob], filename, { type: blob.type || "image/png" });
-  if (typeof navigator.share === "function" && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
+  const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+    || (navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent));
+  const supportsFileShare = typeof navigator.canShare !== "function" || navigator.canShare({ files: [file] });
+  if (isMobileDevice && typeof navigator.share === "function" && supportsFileShare) {
     try {
       await navigator.share({ files: [file], title: filename });
       return "shared";
