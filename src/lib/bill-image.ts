@@ -282,15 +282,20 @@ export function downloadBlob(blob: Blob, filename: string) {
   }, 10_000);
 }
 
-/** Prefer the device share sheet on mobile so the user can save the image to
- * Photos/Gallery. Browsers do not expose a permission-free direct gallery API,
- * so unsupported browsers fall back to a normal file download. */
+/** Save the image as a file. Android uses a direct browser download because
+ * its file share sheet requires transient user activation, which can expire
+ * while the image is being rendered. */
 export async function saveImageToDevice(blob: Blob, filename: string): Promise<"shared" | "downloaded" | "cancelled"> {
-  const file = new File([blob], filename, { type: blob.type || "image/png" });
-  const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+  const isAndroid = /Android/i.test(navigator.userAgent);
+  const isMobileDevice = /iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
     || (navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent));
-  const supportsFileShare = typeof navigator.canShare !== "function" || navigator.canShare({ files: [file] });
-  if (isMobileDevice && typeof navigator.share === "function" && supportsFileShare) {
+  if (!isAndroid && isMobileDevice && typeof navigator.share === "function") {
+    const file = new File([blob], filename, { type: blob.type || "image/png" });
+    const supportsFileShare = typeof navigator.canShare !== "function" || navigator.canShare({ files: [file] });
+    if (!supportsFileShare) {
+      downloadBlob(blob, filename);
+      return "downloaded";
+    }
     try {
       await navigator.share({ files: [file], title: filename });
       return "shared";
@@ -302,8 +307,20 @@ export async function saveImageToDevice(blob: Blob, filename: string): Promise<"
   return "downloaded";
 }
 
-export function printImage(blob: Blob) {
+/** Open synchronously from a click handler so mobile browsers allow printing. */
+export function openImagePrintWindow(): Window | null {
+  return window.open("", "_blank");
+}
+
+export function printImage(blob: Blob, targetWindow?: Window | null) {
   const url = URL.createObjectURL(blob);
+  if (targetWindow) {
+    targetWindow.document.open();
+    targetWindow.document.write(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><img src="${url}" style="display:block;width:100%;height:auto" onload="window.focus();window.print()"></body></html>`);
+    targetWindow.document.close();
+    setTimeout(() => URL.revokeObjectURL(url), 120_000);
+    return;
+  }
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
   frame.srcdoc = `<!doctype html><html><body style="margin:0"><img src="${url}" style="width:100%;display:block" onload="window.focus();window.print()"></body></html>`;

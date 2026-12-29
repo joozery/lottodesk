@@ -17,7 +17,7 @@ import { ErrorState } from "@/components/ui/state-panels";
 import { useRemote } from "@/hooks/use-remote";
 import { DEFAULT_DISCOUNT_CONFIG, discountForLinesAtAggregate, discountPercentsForAggregate, normalizeDiscounts } from "@/lib/discount";
 import { describeBill } from "@/lib/bills";
-import { printImage, renderBillImage, saveImageToDevice } from "@/lib/bill-image";
+import { openImagePrintWindow, printImage, renderBillImage, saveImageToDevice } from "@/lib/bill-image";
 import { formatDate, formatNumber } from "@/lib/format";
 import type { BetLine, Lottery, Period } from "@/lib/types";
 import { fetchDiscountTier } from "@/services/risk-service";
@@ -525,13 +525,23 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
   }
 
   async function printCustomerImage() {
+    // Android Chrome can block a new tab opened after async image rendering.
+    const printWindow = openImagePrintWindow();
+    if (!printWindow) {
+      setNotice("อนุญาตการเปิดหน้าต่างป๊อปอัปเพื่อพิมพ์บิล");
+      return;
+    }
     setCustomerImageBusy(true);
     try {
       const result = await renderCustomerImage();
-      if (!result) return;
-      printImage(result.blob);
+      if (!result) {
+        printWindow.close();
+        return;
+      }
+      printImage(result.blob, printWindow);
       setNotice(`เตรียมพิมพ์บิล ${result.bill.no} แบบเดียวกับภาพ 1:1 แล้ว`);
     } catch (error) {
+      printWindow.close();
       setNotice(error instanceof Error ? error.message : "สร้างภาพบิลไม่สำเร็จ");
     } finally {
       setCustomerImageBusy(false);
@@ -550,7 +560,8 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
     try {
       const stored = localStorage.getItem(storageKey);
       const parsed = stored ? JSON.parse(stored) as SheetMap : null;
-      hasLocalDraft = Boolean(parsed && Object.prototype.hasOwnProperty.call(parsed, key));
+      // Empty cached pages must not hide an existing bill from the server.
+      hasLocalDraft = Array.isArray(parsed?.[key]) && parsed[key].length > 0;
     } catch {
       // Fall back to the server snapshot if local storage cannot be read.
     }
