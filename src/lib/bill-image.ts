@@ -27,12 +27,18 @@ const baht = (n: number) => `฿${formatMoney(n)}`;
 function discountBreakdown(view: BillView) {
   const { bill } = view;
   const { numberPercent, runPercent, numberGross, runGross } = storedDiscountPercents(bill);
-  // Legacy bills without a separate run discount use the current 8% rule until migration runs.
+  // The printed image shows whole baht, so keep the displayed split consistent
+  // with the rounded gross and net even when a discount lands on 50 satang.
+  const numberAmount = Math.round(numberGross * numberPercent / 100);
+  const runAmount = Math.round(runGross * runPercent / 100);
+  const displayedTotalDiscount = Math.round(bill.grossAmount ?? bill.amount) - Math.round(bill.amount);
+  const roundingDifference = displayedTotalDiscount - numberAmount - runAmount;
+  const adjustNumber = numberGross >= runGross;
   return {
     numberPercent,
     runPercent,
-    numberAmount: Math.round(numberGross * numberPercent) / 100,
-    runAmount: Math.round(runGross * runPercent) / 100,
+    numberAmount: numberAmount + (adjustNumber ? roundingDifference : 0),
+    runAmount: runAmount + (adjustNumber ? 0 : roundingDifference),
   };
 }
 
