@@ -2,6 +2,7 @@ import { linePrize } from "../shared/prize-calc";
 import type { Activity, Ledger, LotteryFilter, Payment } from "../shared/types";
 import { Activity as ActivityModel, Bill, Dealer, Payment as PaymentModel, Period, PrizeResultModel } from "../models";
 import { pubActivity, pubBill, pubPayment, pubPrize } from "../serialize";
+import { calculateBillDiscount, roundMoney } from "../shared/bill-discount";
 import { loadRateConfig, resolveRates } from "./rates";
 
 export interface LedgerQuery {
@@ -49,6 +50,39 @@ export async function buildLedger(q: LedgerQuery): Promise<Ledger> {
     PaymentModel.find({ $or: [{ periodId: { $in: periodIds } }, { periodId: "", ...(q.lottery === "all" ? {} : { lottery: q.lottery }) }] }).lean(),
     ActivityModel.find(q.lottery === "all" ? {} : { lottery: q.lottery }).sort({ at: -1 }).limit(200).lean(),
   ]);
+
+  // Reconcile bills with known saved discount rates against their actual lines.
+  // Older run bills without a saved run rate are ambiguous, so leave those alone.
+  // Keep received money intact and update only records whose stored totals drift.
+  for (const bill of bills) {
+    const hasRunLines = bill.lines.some((line) => line.type === "runTop" || line.type === "runBottom");
+    if (hasRunLines && typeof bill.specialRunDiscountPercent !== "number") continue;
+    const numberPercent = bill.specialNumberDiscountPercent ?? bill.specialDiscountPercent ?? bill.discountPercent ?? 0;
+    const totals = calculateBillDiscount(bill.lines, numberPercent, bill.specialRunDiscountPercent ?? 0);
+    const paidAmount = Math.max(0, roundMoney((bill.amount ?? 0) - (bill.outstanding ?? 0)));
+    const outstanding = Math.max(0, roundMoney(totals.amount - paidAmount));
+    const effectivePercent = totals.grossAmount > 0
+      ? roundMoney((totals.discountAmount / totals.grossAmount) * 10000) / 100
+      : 0;
+    const isOutOfSync =
+      roundMoney(bill.grossAmount ?? 0) !== totals.grossAmount ||
+      roundMoney(bill.discountAmount ?? 0) !== totals.discountAmount ||
+      roundMoney(bill.amount ?? 0) !== totals.amount ||
+      roundMoney(bill.outstanding ?? 0) !== outstanding;
+    if (!isOutOfSync) continue;
+
+    const update = await Bill.updateOne(
+      { _id: bill._id, amount: bill.amount, outstanding: bill.outstanding },
+      { $set: { grossAmount: totals.grossAmount, discountAmount: totals.discountAmount, discountPercent: effectivePercent, amount: totals.amount, outstanding } },
+    );
+    if (update.modifiedCount > 0) {
+      bill.grossAmount = totals.grossAmount;
+      bill.discountAmount = totals.discountAmount;
+      bill.discountPercent = effectivePercent;
+      bill.amount = totals.amount;
+      bill.outstanding = outstanding;
+    }
+  }
 
   const resultByPeriod = new Map(results.map((r) => [r.periodId, pubPrize(r)]));
   const dealerOf = new Map<string, string>();

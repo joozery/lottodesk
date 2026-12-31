@@ -12,6 +12,7 @@ export function GroupedBillDiscountEditor({ rows, discountConfig, onSaved }: { r
   const numberGross = rows.reduce((sum, row) => sum + row.bill.lines.filter((line) => line.type !== "runTop" && line.type !== "runBottom").reduce((lineSum, line) => lineSum + line.amount, 0), 0);
   const configuredNumber = discountPercentForGross("top3", numberGross, discountConfig);
   const explicitOverrides = rows.map((row) => {
+    if (typeof row.bill.specialNumberDiscountPercent === "number") return row.bill.specialNumberDiscountPercent;
     const override = row.bill.specialDiscountPercent;
     const hasRunLines = row.bill.lines.some((line) => line.type === "runTop" || line.type === "runBottom");
     const isLegacyBlended = hasRunLines && override !== undefined && row.bill.discountPercent !== undefined && Math.abs(override - row.bill.discountPercent) < 0.001;

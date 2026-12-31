@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useRemote } from "@/hooks/use-remote";
 import { paymentStatusOf, ratesForLine, resultOf, type BillView } from "@/lib/bills";
 import { formatDate, formatDateTimeFull, formatNumber, lotteryLabel } from "@/lib/format";
+import { storedDiscountPercents } from "@/lib/discount";
 import { BET_LABEL, linePrize } from "@/lib/prize-calc";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -35,10 +36,7 @@ export function BillDetailPanel({ view, onClose, onSaved }: { view: BillView; on
   const status = paymentStatusOf(bill);
   const paid = bill.amount - bill.outstanding;
   const paidPct = bill.amount > 0 ? Math.round((paid / bill.amount) * 100) : 0;
-  const numberGross = bill.lines.filter((line) => line.type !== "runTop" && line.type !== "runBottom").reduce((sum, line) => sum + line.amount, 0);
-  const runGross = bill.lines.filter((line) => line.type === "runTop" || line.type === "runBottom").reduce((sum, line) => sum + line.amount, 0);
-  const numberPercent = bill.specialNumberDiscountPercent ?? bill.discountPercent ?? 0;
-  const runPercent = bill.specialRunDiscountPercent ?? 8;
+  const { numberPercent, runPercent, numberGross, runGross } = storedDiscountPercents(bill);
   const numberDiscountAmount = Math.round(numberGross * numberPercent) / 100;
   const runDiscountAmount = Math.round(runGross * runPercent) / 100;
   const winningLines = confirmed && prize.data ? bill.lines.flatMap((line) => {

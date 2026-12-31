@@ -3,6 +3,7 @@ import { formatDate, formatNumber, lotteryLabel } from "./format";
 import type { PrizeResult } from "./prize";
 import { BET_LABEL, linePrize } from "./prize-calc";
 import { ratesForLine } from "./bills";
+import { storedDiscountPercents } from "./discount";
 
 const W = 1080;
 const PAD = 56;
@@ -25,11 +26,8 @@ const baht = (n: number) => `฿${formatMoney(n)}`;
 
 function discountBreakdown(view: BillView) {
   const { bill } = view;
-  const numberGross = bill.lines.filter((line) => line.type !== "runTop" && line.type !== "runBottom").reduce((sum, line) => sum + line.amount, 0);
-  const runGross = bill.lines.filter((line) => line.type === "runTop" || line.type === "runBottom").reduce((sum, line) => sum + line.amount, 0);
-  const numberPercent = bill.specialNumberDiscountPercent ?? bill.discountPercent ?? 0;
+  const { numberPercent, runPercent, numberGross, runGross } = storedDiscountPercents(bill);
   // Legacy bills without a separate run discount use the current 8% rule until migration runs.
-  const runPercent = bill.specialRunDiscountPercent ?? 8;
   return {
     numberPercent,
     runPercent,

@@ -5,20 +5,14 @@ import { Download, Printer } from "@/components/icons";
 import { formatDate, formatNumber, lotteryLabel } from "@/lib/format";
 import { ratesForLine, type BillView } from "@/lib/bills";
 import { BET_LABEL, linePrize } from "@/lib/prize-calc";
+import { storedDiscountPercents } from "@/lib/discount";
 import { useRemote } from "@/hooks/use-remote";
 import { fetchPrizeResult } from "@/services/results-service";
 
   const formatMoney = (n: number) => formatNumber(Math.round(n));
 
 function numberDiscountForRow(row: BillView, configuredNumberDiscountPercent: number) {
-  // An older save could copy the blended bill discount into the explicit field.
-  // When a bill contains run bets and both values match, it is legacy data, not
-  // a deliberate group override.
-  const override = row.bill.specialDiscountPercent;
-  const hasRunLines = row.bill.lines.some((line) => line.type === "runTop" || line.type === "runBottom");
-  const isLegacyBlended = hasRunLines && override !== undefined && row.bill.discountPercent !== undefined && Math.abs(override - row.bill.discountPercent) < 0.001;
-  if (override !== undefined && !isLegacyBlended) return override;
-  return configuredNumberDiscountPercent;
+  return storedDiscountPercents(row.bill, row.bill.specialRunDiscountPercent ?? 8, configuredNumberDiscountPercent).numberPercent;
 }
 
 function discountPercentForLine(row: BillView, type: BillView["bill"]["lines"][number]["type"], runDiscountPercent: number, numberDiscountPercent: number) {
@@ -65,9 +59,10 @@ export function GroupedBillDetail({ rows, numberDiscountPercent: configuredNumbe
     });
     return totals;
   }, { number: { gross: 0, discount: 0 }, run: { gross: 0, discount: 0 } });
-  const numberTierPercent = Math.max(0, ...rows.map((row) => numberDiscountForRow(row, configuredNumberDiscountPercent ?? row.bill.discountPercent ?? 0)));
-  const numberDiscountPercent = numberTierPercent;
-  const runDiscountPercentShown = discountTotals.run.gross > 0 ? Math.round((discountTotals.run.discount / discountTotals.run.gross) * 10000) / 100 : runDiscountPercent;
+  const numberDiscountRates = [...new Set(rows.map((row) => numberDiscountForRow(row, configuredNumberDiscountPercent ?? row.bill.discountPercent ?? 0)))].sort((a, b) => a - b);
+  const runDiscountRates = [...new Set(rows.map((row) => row.bill.specialRunDiscountPercent ?? runDiscountPercent))].sort((a, b) => a - b);
+  const numberDiscountRateLabel = numberDiscountRates.map((percent) => `${formatNumber(percent)}%`).join(" / ") || "0%";
+  const runDiscountRateLabel = runDiscountRates.map((percent) => `${formatNumber(percent)}%`).join(" / ") || "0%";
   const winners = prizeResult.data ? [...rows.reduce((map, row) => {
     row.bill.lines.forEach((line) => {
       const rates = ratesForLine(row.bill, line);
@@ -143,7 +138,7 @@ export function GroupedBillDetail({ rows, numberDiscountPercent: configuredNumbe
     rows.forEach((row) => row.bill.lines.forEach((line) => {
       const current = totals.get(line.type) ?? { gross: 0, net: 0 };
       current.gross += line.amount;
-       current.net += line.amount * (100 - discountPercentForLine(row, line.type, runDiscountPercent, numberDiscountPercent)) / 100;
+       current.net += line.amount * (100 - discountPercentForLine(row, line.type, runDiscountPercent, configuredNumberDiscountPercent ?? row.bill.discountPercent ?? 0)) / 100;
       totals.set(line.type, current);
     }));
     ctx.font = "700 22px Arial";
@@ -161,8 +156,8 @@ export function GroupedBillDetail({ rows, numberDiscountPercent: configuredNumbe
     ctx.fillStyle = "#172033";
     ctx.font = "700 22px Arial";
     ctx.fillText(`รวมยอดเต็ม ${formatMoney(gross)} บาท`, 70, summaryTop);
-    ctx.fillText(`ส่วนลดเลข ${formatNumber(numberDiscountPercent)}% (${formatNumber(discountTotals.number.discount)} บาท)`, 70, summaryTop + 25);
-    ctx.fillText(`ส่วนลดวิ่ง ${formatNumber(runDiscountPercentShown)}% (${formatNumber(discountTotals.run.discount)} บาท)`, 70, summaryTop + 50);
+    ctx.fillText(`ส่วนลดเลข ${numberDiscountRateLabel} (${formatNumber(discountTotals.number.discount)} บาท)`, 70, summaryTop + 25);
+    ctx.fillText(`ส่วนลดวิ่ง ${runDiscountRateLabel} (${formatNumber(discountTotals.run.discount)} บาท)`, 70, summaryTop + 50);
     ctx.fillText(`ยอดสุทธิ ${formatNumber(amount)} บาท`, 70, summaryTop + 75);
     ctx.fillStyle = "#172033";
     ctx.fillText(`ยอดจ่ายรางวัล ${formatNumber(prize)} บาท`, 70, summaryTop + 100);
@@ -196,6 +191,6 @@ export function GroupedBillDetail({ rows, numberDiscountPercent: configuredNumbe
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     }, "image/png");
   }
-  return <div className="p-4"><div className="flex items-start justify-between gap-2"><div><h2 className="font-semibold text-slate-900">สรุปรวมกลุ่ม</h2><p className="mt-1 text-sm text-slate-500">{first.collector} · งวด {formatDate(first.period?.drawDate ?? "-")}</p></div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={downloadGroup}><Download className="size-4" /> โหลดรูป</Button><Button variant="outline" size="sm" onClick={printGroup}><Printer className="size-4" /> พิมพ์สรุปรวม</Button></div></div><dl className="mt-4 space-y-2 text-sm"><div className="flex justify-between"><dt>จำนวนบิล</dt><dd>{formatNumber(rows.length)}</dd></div><div className="flex justify-between"><dt>ยอดก่อนลด</dt><dd>{formatMoney(gross)} บาท</dd></div><div className="flex justify-between font-semibold text-emerald-700"><dt>ส่วนลดเลข</dt><dd>{formatNumber(numberDiscountPercent)}% · {formatMoney(discountTotals.number.discount)} บาท</dd></div><div className="flex justify-between font-semibold text-emerald-700"><dt>ส่วนลดวิ่ง</dt><dd>{formatNumber(runDiscountPercentShown)}% · {formatMoney(discountTotals.run.discount)} บาท</dd></div><div className="flex justify-between font-semibold text-emerald-700"><dt>ส่วนลดรวม</dt><dd>{formatMoney(discountAmount)} บาท</dd></div><div className="flex justify-between font-semibold text-blue-700"><dt>ยอดสุทธิ</dt><dd>{formatMoney(amount)} บาท</dd></div><div className="flex justify-between text-red-700"><dt>ค้างชำระ</dt><dd>{outstanding ? `${formatMoney(outstanding)} บาท` : "-"}</dd></div></dl><div className="mt-4 border-t border-slate-100 pt-3"><p className="text-xs font-semibold text-slate-500">บิลในกลุ่ม</p>{rows.map((row) => <div key={row.bill.id} className="mt-2 flex justify-between text-xs"><span>{row.bill.no} · {row.customer}</span><span>{formatMoney(row.bill.amount)} บาท</span></div>)}</div><div className="mt-4 border-t border-slate-100 pt-3"><p className="text-xs font-semibold text-slate-500">รายการเลขที่ซื้อ</p><div className="mt-2 max-h-64 space-y-1.5 overflow-y-auto">{rows.flatMap((row) => row.bill.lines.map((line, index) => <div key={row.bill.id + "-line-" + index} className="flex items-center justify-between gap-2 rounded bg-slate-50 px-2 py-1.5 text-xs"><span><strong>{BET_LABEL[line.type]}</strong> · {line.number}</span><span className="tabular-nums">{formatMoney(line.amount)} บาท</span></div>))}</div></div></div>;
+  return <div className="p-4"><div className="flex items-start justify-between gap-2"><div><h2 className="font-semibold text-slate-900">สรุปรวมกลุ่ม</h2><p className="mt-1 text-sm text-slate-500">{first.collector} · งวด {formatDate(first.period?.drawDate ?? "-")}</p></div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={downloadGroup}><Download className="size-4" /> โหลดรูป</Button><Button variant="outline" size="sm" onClick={printGroup}><Printer className="size-4" /> พิมพ์สรุปรวม</Button></div></div><dl className="mt-4 space-y-2 text-sm"><div className="flex justify-between"><dt>จำนวนบิล</dt><dd>{formatNumber(rows.length)}</dd></div><div className="flex justify-between"><dt>ยอดก่อนลด</dt><dd>{formatMoney(gross)} บาท</dd></div><div className="flex justify-between font-semibold text-emerald-700"><dt>ส่วนลดเลข ({numberDiscountRateLabel})</dt><dd>{formatMoney(discountTotals.number.discount)} บาท</dd></div><div className="flex justify-between font-semibold text-emerald-700"><dt>ส่วนลดวิ่ง ({runDiscountRateLabel})</dt><dd>{formatMoney(discountTotals.run.discount)} บาท</dd></div><div className="flex justify-between font-semibold text-emerald-700"><dt>ส่วนลดรวม</dt><dd>{formatMoney(discountAmount)} บาท</dd></div><div className="flex justify-between font-semibold text-blue-700"><dt>ยอดสุทธิ</dt><dd>{formatMoney(amount)} บาท</dd></div><div className="flex justify-between text-red-700"><dt>ค้างชำระ</dt><dd>{outstanding ? `${formatMoney(outstanding)} บาท` : "-"}</dd></div></dl><div className="mt-4 border-t border-slate-100 pt-3"><p className="text-xs font-semibold text-slate-500">บิลในกลุ่ม</p>{rows.map((row) => <div key={row.bill.id} className="mt-2 flex justify-between text-xs"><span>{row.bill.no} · {row.customer}</span><span>{formatMoney(row.bill.amount)} บาท</span></div>)}</div><div className="mt-4 border-t border-slate-100 pt-3"><p className="text-xs font-semibold text-slate-500">รายการเลขที่ซื้อ</p><div className="mt-2 max-h-64 space-y-1.5 overflow-y-auto">{rows.flatMap((row) => row.bill.lines.map((line, index) => <div key={row.bill.id + "-line-" + index} className="flex items-center justify-between gap-2 rounded bg-slate-50 px-2 py-1.5 text-xs"><span><strong>{BET_LABEL[line.type]}</strong> · {line.number}</span><span className="tabular-nums">{formatMoney(line.amount)} บาท</span></div>))}</div></div></div>;
 }
 

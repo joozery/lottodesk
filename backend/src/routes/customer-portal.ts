@@ -4,6 +4,7 @@ import { HttpError, parse } from "../middleware/http";
 import { Bill, Dealer, Period, PrizeResultModel, nextSeq } from "../models";
 import { pubDealer, pubPeriod, pubBill, pubPrize } from "../serialize";
 import { buildLedger } from "../services/ledger";
+import { calculateBillDiscount, roundMoney } from "../shared/bill-discount";
 import { loadRateConfig, resolveRates } from "../services/rates";
 import { linePrize, RATES } from "../shared/prize-calc";
 
@@ -48,16 +49,12 @@ export function customerPortalRouter() {
     if (!period || !dealer) throw new HttpError(400, "ไม่พบงวดหรือลูกค้า");
     const collector = dealer.collectors.find((c) => c._id === b.collectorId);
     if (!collector) throw new HttpError(400, "ไม่พบลูกค้า");
-    const gross = b.lines.reduce((s, x) => s + x.amount, 0);
-    const numberGross = b.lines.filter((x) => !x.type.startsWith("run")).reduce((s, x) => s + x.amount, 0);
-    const runGross = gross - numberGross;
     const numberDiscount = b.numberDiscountPercent ?? b.discountPercent;
     const runDiscount = b.runDiscountPercent ?? b.discountPercent;
-    const discount = Math.round((numberGross * numberDiscount + runGross * runDiscount)) / 100;
-    const amount = Math.round((gross - discount) * 100) / 100;
+    const totals = calculateBillDiscount(b.lines, numberDiscount, runDiscount);
     const existing = await Bill.findOne({ collectorId: b.collectorId, periodId: b.periodId, sheet: b.sheet });
     const bill = existing ?? new Bill({ no: `B-${Number(period.drawDate.slice(0, 4)) + 543}-${String(await nextSeq("bill")).padStart(4, "0")}`, collectorId: b.collectorId, sheet: b.sheet, lottery: period.lottery, periodId: b.periodId });
-    bill.set({ sheet: b.sheet, lines: b.lines, grossAmount: gross, discountPercent: gross ? Math.round((discount / gross) * 10000) / 100 : 0, specialNumberDiscountPercent: numberDiscount, specialRunDiscountPercent: runDiscount, discountAmount: discount, amount, outstanding: amount, rates: resolveRates(await loadRateConfig(), period.rates ?? {}) });
+    bill.set({ sheet: b.sheet, lines: b.lines, grossAmount: totals.grossAmount, discountPercent: totals.grossAmount ? roundMoney((totals.discountAmount / totals.grossAmount) * 10000) / 100 : 0, specialNumberDiscountPercent: numberDiscount, specialRunDiscountPercent: runDiscount, discountAmount: totals.discountAmount, amount: totals.amount, outstanding: totals.amount, rates: resolveRates(await loadRateConfig(), period.rates ?? {}) });
     await bill.save();
     res.json({ ...pubBill(bill.toObject()), prize: 0 });
   });

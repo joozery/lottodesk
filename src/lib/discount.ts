@@ -1,4 +1,4 @@
-import type { BetLine, BetType } from "./types";
+import type { BetLine, BetType, Bill } from "./types";
 
 export interface DiscountTier { threshold: number; percent: number }
 export interface DiscountDefaults { number: number; run: number }
@@ -8,6 +8,35 @@ export interface DiscountConfig { defaults: DiscountDefaults; tiers: DiscountTie
 export const BET_TYPES: BetType[] = ["top3", "tod3", "bottom3", "top2", "bottom2", "runTop", "runBottom"];
 export const DEFAULT_DISCOUNTS: DiscountDefaults = { number: 0, run: 0 };
 export const DEFAULT_DISCOUNT_CONFIG: DiscountConfig = { defaults: { ...DEFAULT_DISCOUNTS }, tiers: [] };
+
+export function roundMoney(value: number) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export function discountAmountForGroups(numberGross: number, runGross: number, numberPercent: number, runPercent: number) {
+  return roundMoney((numberGross * numberPercent + runGross * runPercent) / 100);
+}
+
+export function storedDiscountPercents(bill: Pick<Bill, "lines" | "amount" | "grossAmount" | "discountPercent" | "discountAmount" | "specialDiscountPercent" | "specialNumberDiscountPercent" | "specialRunDiscountPercent">, fallbackRunPercent = 8, fallbackNumberPercent?: number) {
+  const numberGross = bill.lines.filter((line) => line.type !== "runTop" && line.type !== "runBottom").reduce((sum, line) => sum + line.amount, 0);
+  const runGross = bill.lines.filter((line) => line.type === "runTop" || line.type === "runBottom").reduce((sum, line) => sum + line.amount, 0);
+  const runPercent = bill.specialRunDiscountPercent ?? fallbackRunPercent;
+  const gross = bill.grossAmount ?? bill.amount;
+  const totalDiscount = bill.discountAmount ?? Math.max(0, gross - bill.amount);
+  const inferredNumberPercent = numberGross > 0 && runGross > 0
+    ? Math.round(((totalDiscount * 100 - runGross * runPercent) / numberGross) * 100) / 100
+    : undefined;
+  const override = bill.specialDiscountPercent;
+  const hasRunLines = runGross > 0;
+  const legacyBlendedOverride = hasRunLines && override !== undefined && bill.discountPercent !== undefined && Math.abs(override - bill.discountPercent) < 0.001;
+  const numberPercent = bill.specialNumberDiscountPercent
+    ?? (legacyBlendedOverride ? inferredNumberPercent ?? fallbackNumberPercent : override)
+    ?? inferredNumberPercent
+    ?? bill.discountPercent
+    ?? fallbackNumberPercent
+    ?? 0;
+  return { numberPercent, runPercent, numberGross, runGross };
+}
 
 export function normalizeDiscounts(value: unknown): DiscountConfig {
   const source = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
@@ -51,8 +80,9 @@ export function discountForLinesAtAggregate(lines: readonly BetLine[], aggregate
   for (const line of aggregateLines) grossByType.set(line.type, (grossByType.get(line.type) ?? 0) + line.amount);
   for (const line of lines) currentByType.set(line.type, (currentByType.get(line.type) ?? 0) + line.amount);
   const { numberPercent, runPercent } = discountPercentsForAggregate(aggregateLines, config);
-  return [...currentByType].reduce((sum, [type, gross]) => {
+  const amount = [...currentByType].reduce((sum, [type, gross]) => {
     const percent = type === "runTop" || type === "runBottom" ? runPercent : numberPercent;
     return sum + (gross * percent) / 100;
   }, 0);
+  return roundMoney(amount);
 }

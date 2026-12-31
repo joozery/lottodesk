@@ -4,10 +4,13 @@ import { HttpError, parse } from "../middleware/http";
 import { Activity, Bill, Dealer, Payment, Period, nextSeq } from "../models";
 import { pubBill } from "../serialize";
 import { BET_LABEL } from "../shared/prize-calc";
+import { calculateBillDiscount, roundMoney } from "../shared/bill-discount";
 import { computeExposure, normNumber } from "../services/risk";
 import { loadRateConfig, resolveRates } from "../services/rates";
+import { repriceBillGroup } from "../services/bill-pricing";
 
 const DIGITS = { top3: 3, tod3: 3, bottom3: 3, top2: 2, bottom2: 2, runTop: 1, runBottom: 1 } as const;
+
 const line = z.object({
   type: z.enum(["top3", "tod3", "bottom3", "top2", "bottom2", "runTop", "runBottom"]),
   number: z.string().regex(/^\d+$/, "เลขต้องเป็นตัวเลขเท่านั้น"),
@@ -52,37 +55,34 @@ export function billsRouter() {
     if (!period) throw new HttpError(400, "ไม่พบงวดของบิล");
     const closedLine = body.lines.find((item) => (period.closedNumbers ?? []).includes(item.number));
     if (closedLine) throw new HttpError(400, `เลข ${closedLine.number} ปิดรับในงวดนี้ ไม่สามารถซื้อได้`);
-    const grossAmount = body.lines.reduce((sum, item) => sum + item.amount, 0);
-    const discountPercent = bill.discountPercent ?? 0;
-    const discountAmount = Math.round(grossAmount * discountPercent) / 100;
-    const amount = Math.round((grossAmount - discountAmount) * 100) / 100;
+    const numberPercent = bill.specialNumberDiscountPercent ?? bill.specialDiscountPercent ?? bill.discountPercent ?? 0;
+    const runPercent = bill.specialRunDiscountPercent ?? bill.discountPercent ?? 0;
+    const totals = calculateBillDiscount(body.lines, numberPercent, runPercent);
     bill.set("lines", body.lines as never);
-    bill.grossAmount = grossAmount;
-    bill.discountAmount = discountAmount;
-    bill.amount = amount;
-    bill.outstanding = amount;
+    bill.grossAmount = totals.grossAmount;
+    bill.discountAmount = totals.discountAmount;
+    bill.amount = totals.amount;
+    bill.outstanding = totals.amount;
     await bill.save();
-    res.json(pubBill(bill.toObject()));
+    await repriceBillGroup(bill.collectorId, bill.periodId);
+    const updated = await Bill.findById(bill._id).lean();
+    res.json(pubBill(updated ?? bill.toObject()));
   });
 
   r.patch("/:id/discount", async (req, res) => {
     const body = parse(z.object({ numberDiscountPercent: z.number().min(0).max(100), runDiscountPercent: z.number().min(0).max(100) }), req.body);
     const bill = await Bill.findById(req.params.id);
     if (!bill) throw new HttpError(404, "ไม่พบบิล");
-    const grossAmount = bill.grossAmount ?? bill.lines.reduce((sum, item) => sum + item.amount, 0);
-    const numberGross = bill.lines.filter((item) => item.type !== "runTop" && item.type !== "runBottom").reduce((sum, item) => sum + item.amount, 0);
-    const runGross = grossAmount - numberGross;
-    const discountAmount = Math.round((numberGross * body.numberDiscountPercent + runGross * body.runDiscountPercent)) / 100;
-    const amount = Math.round((grossAmount - discountAmount) * 100) / 100;
+    const totals = calculateBillDiscount(bill.lines, body.numberDiscountPercent, body.runDiscountPercent);
     const paidAmount = Math.max(0, bill.amount - bill.outstanding);
-    bill.grossAmount = grossAmount;
-    bill.discountPercent = grossAmount > 0 ? Math.round((discountAmount / grossAmount) * 10000) / 100 : 0;
+    bill.grossAmount = totals.grossAmount;
+    bill.discountPercent = totals.grossAmount > 0 ? roundMoney((totals.discountAmount / totals.grossAmount) * 10000) / 100 : 0;
     bill.specialDiscountPercent = body.numberDiscountPercent;
     bill.specialNumberDiscountPercent = body.numberDiscountPercent;
     bill.specialRunDiscountPercent = body.runDiscountPercent;
-    bill.discountAmount = discountAmount;
-    bill.amount = amount;
-    bill.outstanding = Math.max(0, Math.round((amount - paidAmount) * 100) / 100);
+    bill.discountAmount = totals.discountAmount;
+    bill.amount = totals.amount;
+    bill.outstanding = Math.max(0, roundMoney(totals.amount - paidAmount));
     await bill.save();
     res.json(pubBill(bill.toObject()));
   });
@@ -114,16 +114,12 @@ export function billsRouter() {
     if (closedLine) throw new HttpError(400, `เลข ${closedLine.number} ปิดรับในงวดนี้ ไม่สามารถซื้อได้`);
     const collector = dealer?.collectors.find((c) => c._id === body.collectorId);
     if (!collector) throw new HttpError(400, "ไม่พบผู้ส่งโพย");
-    const grossAmount = body.lines.reduce((sum, item) => sum + item.amount, 0);
-    const numberGross = body.lines.filter((item) => item.type !== "runTop" && item.type !== "runBottom").reduce((sum, item) => sum + item.amount, 0);
-    const runGross = grossAmount - numberGross;
     const numberDiscountPercent = body.numberDiscountPercent ?? body.discountPercent;
     const runDiscountPercent = body.runDiscountPercent ?? body.discountPercent;
-    const discountAmount = Math.round((numberGross * numberDiscountPercent + runGross * runDiscountPercent)) / 100;
-    const amount = Math.round((grossAmount - discountAmount) * 100) / 100;
+    const totals = calculateBillDiscount(body.lines, numberDiscountPercent, runDiscountPercent);
     const existing = await Bill.findOne({ collectorId: body.collectorId, periodId: body.periodId, sheet: body.sheet });
     const paidAmount = body.paidAmount;
-    if (paidAmount > amount) throw new HttpError(400, "ยอดที่จ่ายเกินยอดสุทธิของบิล");
+    if (paidAmount > totals.amount) throw new HttpError(400, "ยอดที่จ่ายเกินยอดสุทธิของบิล");
     const rates = resolveRates(await loadRateConfig(), period.rates ?? {});
     const bill = existing ?? new Bill({
       no: `B-${Number(period.drawDate.slice(0, 4)) + 543}-${String(await nextSeq("bill")).padStart(4, "0")}`,
@@ -132,7 +128,7 @@ export function billsRouter() {
       lottery: period.lottery,
       periodId: body.periodId,
     });
-    bill.set({ sheet: body.sheet, lines: body.lines, grossAmount, discountPercent: grossAmount > 0 ? Math.round((discountAmount / grossAmount) * 10000) / 100 : 0, specialNumberDiscountPercent: numberDiscountPercent, specialRunDiscountPercent: runDiscountPercent, discountAmount, amount, outstanding: Math.round((amount - paidAmount) * 100) / 100, rates });
+    bill.set({ sheet: body.sheet, lines: body.lines, grossAmount: totals.grossAmount, discountPercent: totals.grossAmount > 0 ? roundMoney((totals.discountAmount / totals.grossAmount) * 10000) / 100 : 0, specialNumberDiscountPercent: numberDiscountPercent, specialRunDiscountPercent: runDiscountPercent, discountAmount: totals.discountAmount, amount: totals.amount, outstanding: roundMoney(totals.amount - paidAmount), rates });
     await bill.save();
     if (paidAmount > 0) {
       await Payment.findOneAndUpdate(
@@ -143,7 +139,9 @@ export function billsRouter() {
     } else if (existing) {
       await Payment.deleteOne({ billId: bill._id });
     }
-    res.json(pubBill(bill.toObject()));
+    await repriceBillGroup(body.collectorId, body.periodId);
+    const updated = await Bill.findById(bill._id).lean();
+    res.json(pubBill(updated ?? bill.toObject()));
   });
 
   r.post("/", async (req, res) => {
@@ -158,12 +156,10 @@ export function billsRouter() {
     const collector = dealer?.collectors.find((c) => c._id === body.collectorId);
     if (!collector) throw new HttpError(400, "ไม่พบผู้ส่งโพย");
 
-    const grossAmount = body.lines.reduce((s, l) => s + l.amount, 0);
+    const totals = calculateBillDiscount(body.lines, body.discountPercent, body.discountPercent);
     const rates = resolveRates(await loadRateConfig(), period.rates ?? {});
-    const discountAmount = Math.round(grossAmount * body.discountPercent) / 100;
-    const amount = Math.round((grossAmount - discountAmount) * 100) / 100;
-    const paidAmount = body.paid ? amount : body.paidAmount;
-    if (paidAmount > amount) throw new HttpError(400, "ยอดที่จ่ายเกินยอดสุทธิของบิล");
+    const paidAmount = body.paid ? totals.amount : body.paidAmount;
+    if (paidAmount > totals.amount) throw new HttpError(400, "ยอดที่จ่ายเกินยอดสุทธิของบิล");
     const seq = await nextSeq("bill");
     // เลขบิลใช้ปี พ.ศ. ตามข้อมูลตั้งต้น (B-2569-0001)
     const year = Number(period.drawDate.slice(0, 4)) + 543;
@@ -172,13 +168,13 @@ export function billsRouter() {
       collectorId: body.collectorId,
       lottery: period.lottery,
       periodId: body.periodId,
-      amount,
-      grossAmount,
+      amount: totals.amount,
+      grossAmount: totals.grossAmount,
       discountPercent: body.discountPercent,
       specialDiscountPercent: body.specialDiscountPercent,
-      discountAmount,
+      discountAmount: totals.discountAmount,
       lines: body.lines,
-      outstanding: Math.round((amount - paidAmount) * 100) / 100,
+      outstanding: roundMoney(totals.amount - paidAmount),
       rates,
       rateOverrides: Object.fromEntries((period.limitedNumbers ?? []).map((number) => [number, period.limitedRate ?? period.limitedRates?.[number] ?? {}])),
     });
@@ -191,7 +187,7 @@ export function billsRouter() {
     try {
       await Activity.create({
         actor: req.user?.name ?? "-",
-        text: `คีย์โพย${collector.name} จำนวน ${amount.toLocaleString("th-TH")} บาท`,
+        text: `คีย์โพย${collector.name} จำนวน ${totals.grossAmount.toLocaleString("th-TH")} บาท`,
         collectorId: body.collectorId,
         lottery: period.lottery,
       });

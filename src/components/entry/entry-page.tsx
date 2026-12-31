@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/state-panels";
 import { useRemote } from "@/hooks/use-remote";
-import { DEFAULT_DISCOUNT_CONFIG, discountForLinesAtAggregate, discountPercentsForAggregate, normalizeDiscounts } from "@/lib/discount";
+import { DEFAULT_DISCOUNT_CONFIG, discountAmountForGroups, discountForLinesAtAggregate, discountPercentsForAggregate, normalizeDiscounts } from "@/lib/discount";
 import { describeBill } from "@/lib/bills";
 import { openImagePrintWindow, printImage, renderBillImage, saveImageToDevice } from "@/lib/bill-image";
 import { formatDate, formatNumber } from "@/lib/format";
@@ -421,7 +421,7 @@ export function EntryPage({ customerMode = false, selectedPeriodId, onPeriodChan
   const numberGross = linesOfRows(rows).filter((line) => !line.type.startsWith("run")).reduce((sum, line) => sum + line.amount, 0);
   const runGross = linesOfRows(rows).filter((line) => line.type.startsWith("run")).reduce((sum, line) => sum + line.amount, 0);
   const appliedDiscountAmount = customerMode
-    ? Math.round((numberGross * appliedNumberDiscount + runGross * appliedRunDiscount)) / 100
+    ? discountAmountForGroups(numberGross, runGross, appliedNumberDiscount, appliedRunDiscount)
     : discountAmount;
   const discountPercent = totals.total > 0 ? (appliedDiscountAmount / totals.total) * 100 : 0;
   const netAmount = Math.round((totals.total - appliedDiscountAmount) * 100) / 100;

@@ -5,6 +5,7 @@ import { HttpError, parse } from "../middleware/http";
 import { AppSetting, Dealer, LayOff, Period, nextSeq } from "../models";
 import { loadDiscount } from "../services/risk";
 import { BET_TYPES, computeExposure, loadLimits, normNumber, pubLayoff } from "../services/risk";
+import { repricePendingBillGroups } from "../services/bill-pricing";
 
 const DIGITS = { top3: 3, tod3: 3, bottom3: 3, top2: 2, bottom2: 2, runTop: 1, runBottom: 1 } as const;
 const limitsBody = z.object(Object.fromEntries(BET_TYPES.map((t) => [t, z.number().positive("วงเงินต้องมากกว่า 0").max(100_000_000).optional()]))).strict();
@@ -40,6 +41,7 @@ export function riskRouter() {
 
   r.put("/discount", requireWrite("settings"), async (req, res) => {
     await AppSetting.findByIdAndUpdate("discount", { value: parse(discountBody, req.body) }, { upsert: true });
+    await repricePendingBillGroups();
     res.json(await loadDiscount());
   });
 
